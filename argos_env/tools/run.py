@@ -66,11 +66,10 @@ ARGOS_TEMPLATE = """<?xml version="1.0" ?>
 """
 
 VISUALIZATION = """  <visualization>
-    <qt-opengl autoplay="false">
-      <user_functions label="buzz_qt" />
+    <qt-opengl autoplay="{autoplay}">{user_functions}{grab}
       <camera>
         <placements>
-          <placement index="0" position="{cx},{cy},{cz}" look_at="0,0,3" lens_focal_length="20" />
+          <placement index="0" position="{cx},{cy},{cz}" look_at="0,0,2.5" lens_focal_length="18" />
           <placement index="1" position="0,-0.01,{top}" look_at="0,0,0" lens_focal_length="15" />
           <placement index="2" position="0,{side},3" look_at="0,0,3" lens_focal_length="20" />
         </placements>
@@ -114,6 +113,8 @@ def main():
     ap.add_argument("--log-every", type=int, default=5, help="trajectory log period (ticks)")
     ap.add_argument("--threads", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument("--gui", action="store_true", help="open the ARGoS window (press play to start)")
+    ap.add_argument("--frames", type=int, metavar="N",
+                    help="render offscreen and save a PNG every N ticks to results/<name>/frames")
     ap.add_argument("--no-run", action="store_true", help="only compile and write the experiment")
     args = ap.parse_args()
 
@@ -149,11 +150,20 @@ def main():
         f'      <body position="{x},{y},{z}" orientation="0,0,0" />\n'
         f'      <controller config="show" />\n'
         f'    </spiri>' for i, (x, y, z) in enumerate(pad))
-    vis = VISUALIZATION.format(cx=-hx + 0.5, cy=-hy + 0.5, cz=hz - 0.5, top=hz * 2.2, side=hy - 0.5) \
-        if args.gui else ""
+    grab = ""
+    if args.frames:
+        os.makedirs(os.path.join(out, "frames"), exist_ok=True)
+        grab = (f'\n      <frame_grabbing directory="{os.path.join(out, "frames")}" format="png" '
+                f'headless_grabbing="true" headless_frame_size="1600x1200" headless_frame_rate="{args.frames}" />')
+    # Saved frames skip the Buzz overlay (robot ids, debug drawings) for clean images
+    user_functions = "" if args.frames and not args.gui else '\n      <user_functions label="buzz_qt" />'
+    vis = VISUALIZATION.format(autoplay="true" if args.frames else "false", grab=grab,
+                               user_functions=user_functions,
+                               cx=-hx + 0.5, cy=-hy + 0.5, cz=hz - 0.5, top=hz * 2.2, side=hy - 0.5) \
+        if args.gui or args.frames else ""
     shutil.copy(formations, os.path.join(out, "formations.csv"))
     argos = ARGOS_TEMPLATE.format(
-        threads=0 if args.gui else args.threads, duration=args.duration, tps=args.tps, seed=args.seed,
+        threads=0 if args.gui or args.frames else args.threads, duration=args.duration, tps=args.tps, seed=args.seed,
         plugin=plugin, bo=bo, bdb=bdb, formations=os.path.join(out, "formations.csv"),
         max_speed=args.max_speed, max_accel=args.max_accel, odom_noise=args.odom_noise, radius=args.radius,
         comm_range=args.comm_range, room=args.room, out=out,
@@ -169,11 +179,14 @@ def main():
     if args.no_run:
         return
 
-    cmd = ["argos3", "-c", exp] + ([] if args.gui else ["-z"])
+    cmd = ["argos3", "-c", exp] + ([] if args.gui or args.frames else ["-z"])
+    env = dict(os.environ)
+    if args.frames and not args.gui:
+        env["QT_QPA_PLATFORM"] = "offscreen"  # render without opening a window
     log = os.path.join(out, "argos.log")
     print("running:", " ".join(cmd), f"(log: {log})")
     with open(log, "w") as fh:
-        r = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT)
+        r = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, env=env)
     summary = os.path.join(out, "summary.json")
     if r.returncode != 0 or not os.path.exists(summary):
         with open(log) as fh:

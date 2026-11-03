@@ -2,6 +2,10 @@
 
 This is a simulation environment for the course project: 50 drones in a 20 × 20 × 8 m room flying through a sequence of formations. Every drone runs the same Buzz script. It knows only its own position and velocity, the show file, and what nearby drones send it over the radio. There is no central controller. The environment does not implement Phases 1–5. You write those as Buzz scripts.
 
+![50 drones in the indoor arena: launch pad, ring, sphere and heart](docs/environment.png)
+
+*The example show in ARGoS, seen from a corner of the room near the ceiling. Rendered with `tools/run.py buzz/template.bzz --frames 50`.*
+
 ## Requirements
 
 - ARGoS 3 (`argos3`) and Buzz (`bzzc`), installed as in `../argos_buzz_installation.pdf`
@@ -76,6 +80,7 @@ Buzz reference: `~/argos_install/buzz/doc/api.md`. `math.floor` and `math.round`
 | `--room` | 20,20,8 | Room size (m); centered on x = y = 0, floor at z = 0 |
 | `--log-every` | 5 | Trajectory log period (ticks; 10 ticks = 1 s) |
 | `--gui`, `--no-run` | | Open the window; only write the experiment |
+| `--frames N` | | Render without a window and save a PNG every N ticks to `results/<name>/frames/` (for figures and videos; no Buzz overlay) |
 
 ## Outputs (`results/<name>/`)
 
@@ -122,6 +127,7 @@ argos_env/
   buzz/template.bzz        starting point for a phase
   buzz/examples/           naive_goto.bzz (no avoidance)
   formations/              show files (+ preview PNG)
+  docs/                    README image
   tools/                   gen_formations.py, run.py, analyze.py
   results/                 run outputs (not tracked by Git)
 ```

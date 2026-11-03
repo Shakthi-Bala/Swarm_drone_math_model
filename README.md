@@ -16,7 +16,7 @@ Commit project changes locally; pushing is left to the repository owner. Discord
 
 [argos_env/](argos_env/README.md) is the ARGoS + Buzz environment for the phases below: 50 drones in a 20 × 20 × 8 m room, each with its own odometry and a short-range radio, plus a show-file generator, an experiment runner and analysis tools. Setup: `cd argos_env && ./setup.sh`.
 
-![50 drones in the indoor arena: launch pad, ring, sphere and heart](argos_env/docs/environment.png)
+![The 50-drone show flying through its formations](argos_env/docs/show.gif)
 
 ## Course project scope
 

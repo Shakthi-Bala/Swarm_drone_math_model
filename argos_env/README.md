@@ -2,9 +2,11 @@
 
 This is a simulation environment for the course project: 50 drones in a 20 × 20 × 8 m room flying through a sequence of formations. Every drone runs the same Buzz script. It knows only its own position and velocity, the show file, and what nearby drones send it over the radio. There is no central controller. The environment does not implement Phases 1–5. You write those as Buzz scripts.
 
-![50 drones in the indoor arena: launch pad, ring, sphere and heart](docs/environment.png)
+![The 50-drone show flying through its formations](docs/show.gif)
 
-*The example show in ARGoS, seen from a corner of the room near the ceiling. Rendered with `tools/run.py buzz/template.bzz --frames 50`.*
+![Every formation of the default show, as flown in the simulator](docs/formations.png)
+
+*The default show flown by `buzz/template.bzz` (straight-line flight, no collision avoidance) in the 20 × 20 × 8 m room. Colors identify drones; grey dots are their shadows on the floor. Rendered from the run's logged trajectories with `tools/render.py results/<name> --segment-time 25 --gif`.*
 
 ## Requirements
 
@@ -31,6 +33,9 @@ This builds the plugin into `build/`, creates a Python environment in `.venv/` (
 
 # Analyze one or more runs
 .venv/bin/python tools/analyze.py results/naive_goto --segment-time 25
+
+# 3D figure of every formation (+ animated GIF) from a run's trajectories
+.venv/bin/python tools/render.py results/naive_goto --segment-time 25 --gif
 ```
 
 `buzz/examples/naive_goto.bzz` flies every drone straight to its preassigned slot with no collision avoidance. It is a working example and the unsafe baseline: 370 collisions over the default show.
@@ -91,7 +96,7 @@ Buzz reference: `~/argos_install/buzz/doc/api.md`. `math.floor` and `math.round`
 | `collisions.csv` | One row per collision onset: time, type, drones, distance |
 | `trajectory.csv` | Position and velocity of every drone every `--log-every` ticks |
 | `experiment.argos`, `config.json`, `formations.csv`, `script.bo` | Exact inputs, to reproduce the run |
-| `plots/` | Written by `analyze.py`: `timeline.png` (separation, collisions, completion) and `paths.png` |
+| `plots/` | `timeline.png` and `paths.png` from `analyze.py`; `formations.png` and `show.gif` from `render.py` |
 
 A collision is counted when two drones come closer than `--collision-distance`, and counted once per contact, not once per tick. `analyze.py` treats a slot as filled when any drone is within `--tol` (default 0.3 m), so completion does not depend on who was assigned where. It reports the best completion per formation, the completion at the end of its window, and the time to full completion within the window (`--segment-time`). Pass `--csv` to write a comparison table across runs.
 
@@ -127,7 +132,7 @@ argos_env/
   buzz/template.bzz        starting point for a phase
   buzz/examples/           naive_goto.bzz (no avoidance)
   formations/              show files (+ preview PNG)
-  docs/                    README image
-  tools/                   gen_formations.py, run.py, analyze.py
+  docs/                    README images
+  tools/                   gen_formations.py, run.py, analyze.py, render.py
   results/                 run outputs (not tracked by Git)
 ```

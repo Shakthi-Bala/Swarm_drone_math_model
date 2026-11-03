@@ -1,0 +1,34 @@
+#
+# Example only: NOT a Phase 1 solution.
+#
+# Every drone flies straight to its preassigned slot (slot id) of the current
+# formation, with no collision avoidance. Use it to check the environment and
+# as the reference "unsafe" run: the monitor will report collisions.
+#
+include "lib/show.bzz"
+
+SEGMENT_TIME = 25.0   # seconds per formation
+GAIN = 1.0            # proportional gain (1/s)
+
+function init() {
+  nbr_init()
+  debug.trajectory.enable(100)
+}
+
+function step() {
+  nbr_share()
+  nbr_prune(5)
+
+  var f = show_formation_at(time, SEGMENT_TIME)
+  var target = formation_slot(f, id)
+  command(vel_toward(target, GAIN))
+
+  debug.print(formation_name(f), " n=", size(nbr))
+}
+
+function reset() {
+  init()
+}
+
+function destroy() {
+}

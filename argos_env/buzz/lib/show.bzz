@@ -1,0 +1,88 @@
+#
+# Shared helpers for show drones. Use with:  include "lib/show.bzz"
+#
+# Provided by the C++ controller (see plugin/show_controller.h):
+#   odom.position, odom.velocity, odom.yaw   own state
+#   tick, time                               synchronized show clock
+#   cfg.num_drones, cfg.max_speed, cfg.radius, cfg.comm_range, cfg.room_size, cfg.dt
+#   set_velocity(vx, vy, vz)                 call every step, else the drone hovers
+#   formation_count(), formation_size(f), formation_slot(f, i), formation_name(f)
+#
+
+#
+# 3D vectors as tables {.x, .y, .z}
+#
+v3 = {}
+v3.new   = function(x, y, z) { return { .x = x, .y = y, .z = z } }
+v3.zero  = function() { return v3.new(0.0, 0.0, 0.0) }
+v3.add   = function(a, b) { return v3.new(a.x + b.x, a.y + b.y, a.z + b.z) }
+v3.sub   = function(a, b) { return v3.new(a.x - b.x, a.y - b.y, a.z - b.z) }
+v3.scale = function(a, s) { return v3.new(a.x * s, a.y * s, a.z * s) }
+v3.dot   = function(a, b) { return a.x * b.x + a.y * b.y + a.z * b.z }
+v3.len   = function(a) { return math.sqrt(v3.dot(a, a)) }
+v3.dist  = function(a, b) { return v3.len(v3.sub(a, b)) }
+# Scales a down to length l if it is longer
+v3.limit = function(a, l) {
+  var n = v3.len(a)
+  if(n > l) return v3.scale(a, l / n)
+  return a
+}
+
+#
+# Neighbor state over the radio (range cfg.comm_range).
+# After nbr_init(), call nbr_share() once per step; nbr then holds
+#   nbr[robot_id] = { .p = position, .v = velocity, .tick = tick received }
+# Data is one step old when received, as on a real radio.
+#
+nbr = {}
+
+function nbr_init() {
+  nbr = {}
+  neighbors.listen("st", function(vid, value, rid) {
+    nbr[rid] = {
+      .p = v3.new(value.px, value.py, value.pz),
+      .v = v3.new(value.vx, value.vy, value.vz),
+      .tick = tick
+    }
+  })
+}
+
+function nbr_share() {
+  neighbors.broadcast("st", {
+    .px = odom.position.x, .py = odom.position.y, .pz = odom.position.z,
+    .vx = odom.velocity.x, .vy = odom.velocity.y, .vz = odom.velocity.z
+  })
+}
+
+# Drops neighbors not heard from for more than max_age ticks
+function nbr_prune(max_age) {
+  var fresh = {}
+  foreach(nbr, function(rid, s) {
+    if(tick - s.tick <= max_age) fresh[rid] = s
+  })
+  nbr = fresh
+}
+
+#
+# Show schedule on the shared clock: formation f (f >= 1) is the target from
+# (f - 1) * seg_time to f * seg_time seconds. Returns the last formation after
+# the show ends.
+#
+function show_formation_at(t, seg_time) {
+  var f = math.floor(t / seg_time) + 1
+  var last = formation_count() - 1
+  if(f > last) return last
+  return f
+}
+
+#
+# Proportional velocity toward a point, capped at cfg.max_speed.
+# Returns the velocity; does not command it.
+#
+function vel_toward(target, gain) {
+  return v3.limit(v3.scale(v3.sub(target, odom.position), gain), cfg.max_speed)
+}
+
+function command(v) {
+  set_velocity(v.x, v.y, v.z)
+}

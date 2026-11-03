@@ -1,0 +1,40 @@
+#
+# Starting point for a phase controller. Copy it, e.g.
+#   cp buzz/template.bzz buzz/phase1.bzz
+# and fill in the two TODOs. Every drone runs this same script.
+#
+include "lib/show.bzz"
+
+SEGMENT_TIME = 25.0   # seconds per formation (keep in sync with analyze.py --segment-time)
+
+function init() {
+  nbr_init()           # start listening to neighbors' broadcast state
+  my_formation = -1
+  my_slot = -1
+}
+
+function step() {
+  nbr_share()          # tell neighbors my position and velocity
+  nbr_prune(5)         # forget neighbors silent for more than 5 ticks
+
+  var f = show_formation_at(time, SEGMENT_TIME)
+  if(f != my_formation) {
+    my_formation = f
+    # TODO assignment: which slot of formation f do I take?
+    # Phase 1 uses the preassigned slot (my id). Phases 2-5 replace this.
+    my_slot = id
+  }
+  var goal = formation_slot(my_formation, my_slot)
+
+  # TODO navigation: replace the straight-line velocity with a safe one
+  # (e.g. ORCA using nbr[rid].p and nbr[rid].v).
+  var v = vel_toward(goal, 1.0)
+  command(v)
+}
+
+function reset() {
+  init()
+}
+
+function destroy() {
+}

@@ -12,6 +12,10 @@ The preview renders assigned positions; it does not simulate flight dynamics or 
 
 Commit project changes locally; pushing is left to the repository owner. Discord milestones should include the commit/run ID, metrics, and limitations. Keep webhook credentials outside Git.
 
+## Simulation environment
+
+[argos_env/](argos_env/README.md) is the ARGoS + Buzz environment for the phases below: 50 drones in a 20 × 20 × 8 m room, each with its own odometry and a short-range radio, plus a show-file generator, an experiment runner and analysis tools. Setup: `cd argos_env && ./setup.sh`.
+
 ## Course project scope
 
 Feedback from the live meeting: the original proposal is centralized, but the course expects a swarm (decentralized) approach.

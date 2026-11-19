@@ -18,6 +18,14 @@ Commit project changes locally; pushing is left to the repository owner. Discord
 
 ![The 50-drone show flying through its formations](argos_env/docs/show.gif)
 
+**Phase 1 (ORCA) is done:** method, 3D results and the answer to "when does ORCA become inefficient" are in [argos_env/docs/phase1/](argos_env/docs/phase1/README.md).
+
+| Two drones head-on | 50 drones swap across a sphere |
+|---|---|
+| ![Two drones sidestep each other with ORCA](argos_env/docs/phase1/headon.gif) | ![50 drones swap to the opposite side of a sphere with ORCA](argos_env/docs/phase1/antipodal.gif) |
+
+![The full 50-drone show flown with ORCA](argos_env/docs/phase1/show.gif)
+
 ## Course project scope
 
 Feedback from the live meeting: the original proposal is centralized, but the course expects a swarm (decentralized) approach.

@@ -7,7 +7,15 @@
 #   cfg.num_drones, cfg.max_speed, cfg.radius, cfg.comm_range, cfg.room_size, cfg.dt
 #   set_velocity(vx, vy, vz)                 call every step, else the drone hovers
 #   formation_count(), formation_size(f), formation_slot(f, i), formation_name(f)
+#   orca_velocity(pref, nbr, params)         see plugin/show_controller.h
+#   params                                   numbers from run.py --param KEY=VALUE
 #
+
+# params[name] if given on the command line, else the default
+function param(name, default) {
+  if(params[name] == nil) return default
+  return params[name]
+}
 
 #
 # 3D vectors as tables {.x, .y, .z}
@@ -30,19 +38,30 @@ v3.limit = function(a, l) {
 
 #
 # Neighbor state over the radio (range cfg.comm_range).
-# After nbr_init(), call nbr_share() once per step; nbr then holds
-#   nbr[robot_id] = { .p = position, .v = velocity, .tick = tick received }
-# Data is one step old when received, as on a real radio.
+#
+# Each step, in this order:
+#   nbr_update(max_age)   refresh nbr from what was heard
+#   ... decide ...
+#   command(v)            set the velocity
+#   nbr_share()           tell neighbors my position and the velocity just commanded
+#
+# nbr[robot_id] = { .p = position now, .v = velocity, .tick = tick it was sent }
+# Messages arrive a step after they are sent; .p is extrapolated by the message
+# age so that neighbors are seen where they are now, not where they were.
 #
 nbr = {}
+nbr_heard = {}
+my_cmd = { .x = 0.0, .y = 0.0, .z = 0.0 }
 
 function nbr_init() {
   nbr = {}
+  nbr_heard = {}
+  my_cmd = v3.zero()
   neighbors.listen("st", function(vid, value, rid) {
-    nbr[rid] = {
+    nbr_heard[rid] = {
       .p = v3.new(value.px, value.py, value.pz),
       .v = v3.new(value.vx, value.vy, value.vz),
-      .tick = tick
+      .tick = value.t
     }
   })
 }
@@ -50,17 +69,23 @@ function nbr_init() {
 function nbr_share() {
   neighbors.broadcast("st", {
     .px = odom.position.x, .py = odom.position.y, .pz = odom.position.z,
-    .vx = odom.velocity.x, .vy = odom.velocity.y, .vz = odom.velocity.z
+    .vx = my_cmd.x, .vy = my_cmd.y, .vz = my_cmd.z,
+    .t = tick
   })
 }
 
-# Drops neighbors not heard from for more than max_age ticks
-function nbr_prune(max_age) {
-  var fresh = {}
-  foreach(nbr, function(rid, s) {
-    if(tick - s.tick <= max_age) fresh[rid] = s
+# Rebuilds nbr, forgetting drones not heard from for more than max_age ticks
+function nbr_update(max_age) {
+  var heard = {}
+  nbr = {}
+  foreach(nbr_heard, function(rid, s) {
+    var age = tick - s.tick
+    if(age <= max_age) {
+      heard[rid] = s
+      nbr[rid] = { .p = v3.add(s.p, v3.scale(s.v, age * cfg.dt)), .v = s.v, .tick = s.tick }
+    }
   })
-  nbr = fresh
+  nbr_heard = heard
 }
 
 #
@@ -84,5 +109,6 @@ function vel_toward(target, gain) {
 }
 
 function command(v) {
-  set_velocity(v.x, v.y, v.z)
+  my_cmd = v3.limit(v, cfg.max_speed)
+  set_velocity(my_cmd.x, my_cmd.y, my_cmd.z)
 }

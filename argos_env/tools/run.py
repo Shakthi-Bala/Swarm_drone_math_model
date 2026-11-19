@@ -39,7 +39,8 @@ ARGOS_TEMPLATE = """<?xml version="1.0" ?>
       <params bytecode_file="{bo}" debug_file="{bdb}"
               formations_file="{formations}"
               max_speed="{max_speed}" odom_noise="{odom_noise}"
-              radius="{radius}" comm_range="{comm_range}" room_size="{room}" />
+              radius="{radius}" comm_range="{comm_range}" room_size="{room}"
+              params="{params}" />
     </show_controller>
   </controllers>
 
@@ -112,12 +113,20 @@ def main():
     ap.add_argument("--room", default="20,20,8", help="room size x,y,z (m)")
     ap.add_argument("--log-every", type=int, default=5, help="trajectory log period (ticks)")
     ap.add_argument("--threads", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("--param", action="append", default=[], metavar="KEY=VALUE",
+                    help="number visible to the script as params.KEY; repeatable")
     ap.add_argument("--gui", action="store_true", help="open the ARGoS window (press play to start)")
     ap.add_argument("--frames", type=int, metavar="N",
                     help="render offscreen and save a PNG every N ticks to results/<name>/frames")
     ap.add_argument("--no-run", action="store_true", help="only compile and write the experiment")
     args = ap.parse_args()
 
+    for p in args.param:
+        key, _, value = p.partition("=")
+        try:
+            float(value)
+        except ValueError:
+            sys.exit(f"--param {p}: expected KEY=number")
     script = os.path.abspath(args.script)
     formations = os.path.abspath(args.formations)
     name = args.name or os.path.splitext(os.path.basename(script))[0]
@@ -166,7 +175,7 @@ def main():
         threads=0 if args.gui or args.frames else args.threads, duration=args.duration, tps=args.tps, seed=args.seed,
         plugin=plugin, bo=bo, bdb=bdb, formations=os.path.join(out, "formations.csv"),
         max_speed=args.max_speed, max_accel=args.max_accel, odom_noise=args.odom_noise, radius=args.radius,
-        comm_range=args.comm_range, room=args.room, out=out,
+        comm_range=args.comm_range, room=args.room, out=out, params=";".join(args.param),
         collision_distance=args.collision_distance, log_every=args.log_every,
         arena_size=f"{room[0] + 1},{room[1] + 1},{room[2] + 1}", arena_cz=(room[2] + 1) / 2 - 0.5,
         walls=walls, drones=drones, visualization=vis)

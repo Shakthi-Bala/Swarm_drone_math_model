@@ -1,12 +1,18 @@
 # Indoor drone-show environment (ARGoS + Buzz)
 
-This is a simulation environment for the course project: 50 drones in a 20 × 20 × 8 m room flying through a sequence of formations. Every drone runs the same Buzz script. It knows only its own position and velocity, the show file, and what nearby drones send it over the radio. There is no central controller. The environment does not implement Phases 1–5. You write those as Buzz scripts.
+This is a simulation environment for the course project: 50 drones in a 20 × 20 × 8 m room flying through a sequence of formations. Every drone runs the same Buzz script. It knows only its own position and velocity, the show file, and what nearby drones send it over the radio. There is no central controller. Phase 1 (safe navigation with ORCA) is implemented in `buzz/phases/phase1_orca.bzz`; its method and results are in [docs/phase1/](docs/phase1/README.md). Phases 2–5 are yours to write as Buzz scripts.
 
 ![The 50-drone show flying through its formations](docs/show.gif)
 
 ![Every formation of the default show, as flown in the simulator](docs/formations.png)
 
 *The default show flown by `buzz/template.bzz` (straight-line flight, no collision avoidance) in the 20 × 20 × 8 m room. Colors identify drones; grey dots are their shadows on the floor. Rendered from the run's logged trajectories with `tools/render.py results/<name> --segment-time 25 --gif`.*
+
+**Phase 1, ORCA collision avoidance:** two drones head-on, and 50 drones swapping across a sphere. Results are in [docs/phase1/](docs/phase1/README.md).
+
+| Two drones head-on | 50 drones swap across a sphere |
+|---|---|
+| ![Two drones sidestep each other with ORCA](docs/phase1/headon.gif) | ![50 drones swap to the opposite side of a sphere with ORCA](docs/phase1/antipodal.gif) |
 
 ## Requirements
 
@@ -20,7 +26,7 @@ cd argos_env
 ./setup.sh
 ```
 
-This builds the plugin into `build/`, creates a Python environment in `.venv/` (numpy, matplotlib), generates the default show `formations/show50.csv` with a preview image `formations/show50.png`, and runs a 10 s headless smoke test.
+This builds the plugin and the ORCA unit test into `build/`, creates a Python environment in `.venv/` (numpy, matplotlib), generates the default show `formations/show50.csv` with a preview image `formations/show50.png`, and runs a 10 s headless smoke test.
 
 ## Running
 
@@ -36,6 +42,9 @@ This builds the plugin into `build/`, creates a Python environment in `.venv/` (
 
 # 3D figure of every formation (+ animated GIF) from a run's trajectories
 .venv/bin/python tools/render.py results/naive_goto --segment-time 25 --gif
+
+# Phase 1: preassigned slots with ORCA collision avoidance
+.venv/bin/python tools/run.py buzz/phases/phase1_orca.bzz --name show_orca
 ```
 
 `buzz/examples/naive_goto.bzz` flies every drone straight to its preassigned slot with no collision avoidance. It is a working example and the unsafe baseline: 370 collisions over the default show.
@@ -60,11 +69,13 @@ Each run writes to `results/<name>/`. Use a different `--name` per run so result
 | Own id | `id` | 0 … N−1 |
 | Neighbors | `neighbors.broadcast/listen`, `neighbors.foreach`, `stigmergy.create(...)` | Standard Buzz, over a radio of range `--comm-range` (default 5 m) and `--rab-size` bytes per drone per step (default 2000). Messages arrive one step later. |
 | Actuator | `set_velocity(vx, vy, vz)` | World-frame velocity in m/s, capped at `cfg.max_speed`. Lasts one step: a script that stops calling it hovers. |
+| Collision avoidance | `orca_velocity(pref, nbr, p)` | 3D ORCA, computed on the drone from its own state and `nbr`. `p` is a table `{.tau, .radius, .max_neighbors, .walls}`. Returns the velocity closest to `pref` that keeps clear of neighbors (and walls/ceiling if `.walls = 1`). Implemented in `plugin/orca.cpp`. |
+| Experiment parameters | `params`, `param(name, default)` | Numbers passed with `run.py --param KEY=VALUE`, so sweeps don't need script edits. |
 
 `buzz/lib/show.bzz` adds helpers on top of these:
 
 - **3D vectors:** `v3.new/add/sub/scale/dot/len/dist/limit`.
-- **Neighbor table:** call `nbr_init()` once, then `nbr_share()` every step. `nbr[rid]` then holds `.p` (position), `.v` (velocity) and `.tick` for each drone in radio range; `nbr_prune(age)` drops stale entries.
+- **Neighbor table:** call `nbr_init()` once. Each step, call `nbr_update(max_age)` first, then `command(v)`, then `nbr_share()`. `nbr[rid]` holds `.p` (position, extrapolated to the current tick), `.v` (the velocity that drone last commanded) and `.tick` for each drone heard within `max_age` ticks.
 - **Show schedule:** `show_formation_at(time, seg_time)` gives the current target formation, with each formation getting `seg_time` seconds.
 - **Motion:** `vel_toward(target, gain)` gives a straight-line velocity toward a point, and `command(v)` sends a velocity.
 
@@ -84,6 +95,7 @@ Buzz reference: `~/argos_install/buzz/doc/api.md`. `math.floor` and `math.round`
 | `--odom-noise` | 0 | Position noise std dev (m) |
 | `--room` | 20,20,8 | Room size (m); centered on x = y = 0, floor at z = 0 |
 | `--log-every` | 5 | Trajectory log period (ticks; 10 ticks = 1 s) |
+| `--param KEY=VALUE` | | Number visible to the script as `params.KEY`; repeatable |
 | `--gui`, `--no-run` | | Open the window; only write the experiment |
 | `--frames N` | | Render without a window and save a PNG every N ticks to `results/<name>/frames/` (for figures and videos; no Buzz overlay) |
 
@@ -98,7 +110,14 @@ Buzz reference: `~/argos_install/buzz/doc/api.md`. `math.floor` and `math.round`
 | `experiment.argos`, `config.json`, `formations.csv`, `script.bo` | Exact inputs, to reproduce the run |
 | `plots/` | `timeline.png` and `paths.png` from `analyze.py`; `formations.png` and `show.gif` from `render.py` |
 
-A collision is counted when two drones come closer than `--collision-distance`, and counted once per contact, not once per tick. `analyze.py` treats a slot as filled when any drone is within `--tol` (default 0.3 m), so completion does not depend on who was assigned where. It reports the best completion per formation, the completion at the end of its window, and the time to full completion within the window (`--segment-time`). Pass `--csv` to write a comparison table across runs.
+A collision is counted when two drones come closer than `--collision-distance`, and counted once per contact, not once per tick.
+
+`analyze.py` measures completion two ways, both with tolerance `--tol` (default 0.3 m):
+
+- **Occupancy:** a slot is filled when any drone is near it, whoever was assigned to it. Use it for Phases 2–5. It reports `best_F`, `end_F` (at the end of the formation's window) and `t_full_F` (first time every slot is filled).
+- **Own slot:** drone i is at slot i, its preassigned target. Use it for Phase 1. It reports `own_end_F`, `t_mean_F` (mean time for a drone to reach its slot) and `t_last_F` (time until every drone is at its slot).
+
+Times count from the start of the formation's window (`--segment-time`). When drones swap places, occupancy is complete from the start, which is why Phase 1 uses the own-slot measure. Pass `--csv` to write a comparison table across runs.
 
 ## Formations
 
@@ -112,7 +131,12 @@ A collision is counted when two drones come closer than `--collision-distance`, 
 - **`--pad-spacing`:** sets the launch grid spacing.
 - **`--preassign shuffle`:** randomizes which drone gets which slot.
 - **Checks:** the generator warns when slots in a formation are closer than `--min-sep` and refuses shapes that don't fit the room.
+- **Test scenarios:** `tools/gen_scenario.py headon` (two drones flying at each other) and `tools/gen_scenario.py antipodal --drones N --radius R` (N drones on a sphere, each flying to the opposite point). Drones start in the air at formation 0 and fly to formation 1.
 - **Your own formations:** any CSV with the columns `formation,name,slot,x,y,z` works, provided formation 0 is the launch pad, every formation has N slots, and slots are numbered 0 … N−1.
+
+## Rendering
+
+`tools/render.py` draws a run in 3D from its logged trajectory: one panel per formation (`--segment-time`) or at chosen times (`--times 0,5,10`), with `--trail` seconds of path behind each drone, `--zoom` to fit the view to where the drones flew, and `--gif` for an animation (`--gif-until` to stop it early).
 
 ## Simulation model and limitations
 
@@ -127,12 +151,15 @@ A collision is counted when two drones come closer than `--collision-distance`, 
 argos_env/
   setup.sh                 build + Python env + default show + smoke test
   CMakeLists.txt
-  plugin/                  C++: drone controller (Buzz API above), dynamics + monitor, show loader
+  plugin/                  C++: drone controller (Buzz API above), ORCA, dynamics + monitor, show loader
+  tests/orca_test.cpp      ORCA solver check without ARGoS (ctest --test-dir build)
   buzz/lib/show.bzz        shared Buzz helpers
   buzz/template.bzz        starting point for a phase
+  buzz/phases/             phase1_orca.bzz
   buzz/examples/           naive_goto.bzz (no avoidance)
-  formations/              show files (+ preview PNG)
-  docs/                    README images
-  tools/                   gen_formations.py, run.py, analyze.py, render.py
+  formations/              show files and test scenarios (+ preview PNG)
+  experiments/             phase1.sh (sweeps) and phase1_report.py (figures, tables)
+  docs/                    README images; docs/phase1/ holds the Phase 1 write-up
+  tools/                   gen_formations.py, gen_scenario.py, run.py, analyze.py, render.py
   results/                 run outputs (not tracked by Git)
 ```

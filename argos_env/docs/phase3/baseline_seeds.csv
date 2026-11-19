@@ -1,0 +1,6 @@
+run,drones,time_s,drone_collisions,wall_collisions,min_separation_m,path_mean_m,path_total_m,best_1_ring,end_1_ring,t_full_1_ring,best_2_sphere,end_2_sphere,t_full_2_sphere,best_3_heart,end_3_heart,t_full_3_heart,best_4_helix,end_4_helix,t_full_4_helix,best_5_box,end_5_box,t_full_5_box,best_6_wall,end_6_wall,t_full_6_wall,best_7_wave,end_7_wave,t_full_7_wave,best_8_land,end_8_land,t_full_8_land
+phase3_seed1,50,230,492,12,0.0,45.1,2254.8,0.62,0.62,,0.58,0.0,,0.08,0.0,,0.06,0.0,,0.06,0.0,,0.5,0.5,,0.04,0.0,,1.0,0.0,
+phase3_seed2,50,230,447,14,0.001,43.9,2194.8,0.66,0.66,,0.58,0.0,,0.04,0.0,,0.04,0.0,,0.06,0.0,,0.44,0.44,,0.04,0.0,,1.0,0.0,
+phase3_seed3,50,230,525,14,0.003,44.59,2229.8,0.56,0.56,,0.5,0.0,,0.06,0.0,,0.08,0.0,,0.06,0.0,,0.42,0.42,,0.12,0.0,,1.0,0.0,
+phase3_seed4,50,230,428,7,0.001,43.93,2196.3,0.6,0.6,,0.48,0.0,,0.06,0.0,,0.06,0.0,,0.1,0.0,,0.5,0.5,,0.12,0.0,,1.0,0.0,
+phase3_seed5,50,230,553,8,0.002,43.19,2159.6,0.6,0.6,,0.5,0.0,,0.08,0.0,,0.08,0.0,,0.08,0.0,,0.44,0.44,,0.08,0.0,,1.0,0.0,

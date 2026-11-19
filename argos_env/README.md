@@ -8,7 +8,7 @@ This is a simulation environment for the course project: 50 drones in a 20 × 20
 
 *The default show flown by `buzz/template.bzz` (straight-line flight, no collision avoidance) in the 20 × 20 × 8 m room. Colors identify drones; grey dots are their shadows on the floor. Rendered from the run's logged trajectories with `tools/render.py results/<name> --segment-time 25 --gif`.*
 
-**Phase 1, ORCA collision avoidance:** two drones head-on, and 50 drones swapping across a sphere. Results are in [docs/phase1/](docs/phase1/README.md).
+**Phase 1, ORCA collision avoidance:** two drones head-on, and 50 drones swapping across a sphere. Results, and the cases where ORCA fails, are in [docs/phase1/](docs/phase1/README.md).
 
 | Two drones head-on | 50 drones swap across a sphere |
 |---|---|

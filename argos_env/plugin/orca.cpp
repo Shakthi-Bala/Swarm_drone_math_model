@@ -21,6 +21,21 @@ namespace orca {
                          a.GetX() * b.GetY() - a.GetY() * b.GetX());
       }
 
+      /*
+       * Direction of c_w, or, when c_w vanishes, a direction perpendicular to the
+       * line between the drones. c_w vanishes when the relative velocity points
+       * exactly along that line (a perfectly symmetric head-on approach): every
+       * sideways escape is then equally short. Cross(relpos, Z) makes both drones
+       * pick opposite sides, like a keep-right rule, instead of dividing by zero.
+       */
+      CVector3 Direction(const CVector3& c_w, const CVector3& c_rel_pos) {
+         Real fLen = c_w.Length();
+         if(fLen > EPSILON) return c_w / fLen;
+         CVector3 cSide = Cross(c_rel_pos, CVector3::Z);
+         if(cSide.SquareLength() <= EPSILON) cSide = Cross(c_rel_pos, CVector3::X);  // stacked vertically
+         return cSide.Normalize();
+      }
+
       /* How far v is on the wrong side of the plane; <= 0 means satisfied */
       Real Violation(const SPlane& s_plane, const CVector3& c_v) {
          return Dot(s_plane.Point - c_v, s_plane.Normal);
@@ -174,9 +189,8 @@ namespace orca {
          Real fDot = Dot(cW, cRelPos);
          if(fDot < 0.0 && fDot * fDot > fRSq * fWLenSq) {
             /* Closest boundary point is on the truncating sphere */
-            Real fWLen = std::sqrt(fWLenSq);
-            sPlane.Normal = cW / fWLen;
-            cU = (fR * fInvTau - fWLen) * sPlane.Normal;
+            sPlane.Normal = Direction(cW, cRelPos);
+            cU = (fR * fInvTau - std::sqrt(fWLenSq)) * sPlane.Normal;
          }
          else {
             /* Closest boundary point is on the side of the cone */
@@ -186,18 +200,16 @@ namespace orca {
                       Cross(cRelPos, cRelVel).SquareLength() / (fDistSq - fRSq);
             Real fT = (fB + std::sqrt(std::max(0.0, fB * fB - fA * fC))) / fA;
             cW = cRelVel - fT * cRelPos;
-            Real fWLen = cW.Length();
-            sPlane.Normal = cW / fWLen;
-            cU = (fR * fT - fWLen) * sPlane.Normal;
+            sPlane.Normal = Direction(cW, cRelPos);
+            cU = (fR * fT - cW.Length()) * sPlane.Normal;
          }
       }
       else {
          /* Already overlapping: separate within one time step */
          Real fInvDt = 1.0 / s_params.TimeStep;
          cW = cRelVel - fInvDt * cRelPos;
-         Real fWLen = cW.Length();
-         sPlane.Normal = cW / fWLen;
-         cU = (fR * fInvDt - fWLen) * sPlane.Normal;
+         sPlane.Normal = Direction(cW, cRelPos);
+         cU = (fR * fInvDt - cW.Length()) * sPlane.Normal;
       }
       sPlane.Point = s_self.Velocity + 0.5 * cU;
       return sPlane;

@@ -17,7 +17,8 @@ struct SResult {
 static SResult Simulate(std::vector<CVector3> vec_pos,
                         const std::vector<CVector3>& vec_goal,
                         const orca::SParams& s_params,
-                        Real f_max_time) {
+                        Real f_max_time,
+                        Real f_jitter = 1e-2) {
    size_t unN = vec_pos.size();
    std::vector<CVector3> vecVel(unN);
    CRandom::CRNG* pcRNG = CRandom::CreateRNG("argos");
@@ -30,9 +31,10 @@ static SResult Simulate(std::vector<CVector3> vec_pos,
          if(cPref.Length() > 0.05) bAll = false;
          if(cPref.Length() > s_params.MaxSpeed) cPref *= s_params.MaxSpeed / cPref.Length();
          /* Small perturbation breaks perfectly symmetric deadlocks */
-         cPref += CVector3(pcRNG->Uniform(CRange<Real>(-1e-2, 1e-2)),
-                           pcRNG->Uniform(CRange<Real>(-1e-2, 1e-2)),
-                           pcRNG->Uniform(CRange<Real>(-1e-2, 1e-2)));
+         if(f_jitter > 0.0)
+            cPref += CVector3(pcRNG->Uniform(CRange<Real>(-f_jitter, f_jitter)),
+                              pcRNG->Uniform(CRange<Real>(-f_jitter, f_jitter)),
+                              pcRNG->Uniform(CRange<Real>(-f_jitter, f_jitter)));
          std::vector<orca::SAgent> vecOthers;
          for(size_t j = 0; j < unN; ++j)
             if(j != i) vecOthers.push_back({ vec_pos[j], vecVel[j] });
@@ -51,9 +53,16 @@ static SResult Simulate(std::vector<CVector3> vec_pos,
    return sRes;
 }
 
-static bool Report(const char* str_name, const SResult& s_res, const orca::SParams& s_params) {
+/*
+ * b_arrive: whether the drones must reach their goals. Without jitter a perfectly
+ * symmetric approach deadlocks (a known ORCA limitation); the drones must then
+ * still stay apart and keep finite velocities.
+ */
+static bool Report(const char* str_name, const SResult& s_res, const orca::SParams& s_params,
+                   bool b_arrive = true) {
    /* Discrete steps allow a sliver of overlap; 5% of the radius is the tolerance */
-   bool bOk = s_res.Arrived && s_res.MinSep > 2.0 * s_params.Radius * 0.95;
+   bool bOk = std::isfinite(s_res.MinSep) && s_res.MinSep > 2.0 * s_params.Radius * 0.95 &&
+              (s_res.Arrived || !b_arrive);
    std::printf("%-22s %s  min separation %.3f m (protected %.3f m), %s after %.1f s\n",
                str_name, bOk ? "PASS" : "FAIL", s_res.MinSep, 2.0 * s_params.Radius,
                s_res.Arrived ? "arrived" : "NOT arrived", s_res.Time);
@@ -70,6 +79,18 @@ int main() {
                  Simulate({ CVector3(-5, 0, 3), CVector3(5, 0, 3) },
                           { CVector3(5, 0, 3), CVector3(-5, 0, 3) }, sParams, 60.0),
                  sParams);
+
+   /* Exactly symmetric, no perturbation: deadlocks, but must stay apart and finite */
+   bOk &= Report("head-on, no jitter",
+                 Simulate({ CVector3(-5, 0, 3), CVector3(5, 0, 3) },
+                          { CVector3(5, 0, 3), CVector3(-5, 0, 3) }, sParams, 60.0, 0.0),
+                 sParams, false);
+
+   /* Same, stacked vertically */
+   bOk &= Report("vertical, no jitter",
+                 Simulate({ CVector3(0, 0, 1), CVector3(0, 0, 7) },
+                          { CVector3(0, 0, 7), CVector3(0, 0, 1) }, sParams, 60.0, 0.0),
+                 sParams, false);
 
    /* 50 drones on a sphere swapping to the antipodal point */
    std::vector<CVector3> vecStart, vecGoal;

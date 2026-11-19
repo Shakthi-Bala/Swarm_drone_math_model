@@ -26,6 +26,17 @@ Commit project changes locally; pushing is left to the repository owner. Discord
 
 ![The full 50-drone show flown with ORCA](argos_env/docs/phase1/show.gif)
 
+**Where ORCA fails** (all measured in the simulator; details and numbers in [Where ORCA fails](argos_env/docs/phase1/README.md#where-orca-fails)):
+
+- **Slots closer than 0.9 m** (twice the protected radius) can never all be filled. In the default show, only 44% of drones reach their ring slot and 90% their heart slot.
+- **Dense converging traffic jams:** with 125 drones crossing a sphere, the last drone arrives after 44.5 s instead of 7.5 s.
+- **The acceleration limit** causes small grazes (≤ 5.5 cm overlap) once 50 or more drones cross. A larger safety radius removes them but slows everyone down.
+- **A drone that doesn't cooperate** breaks ORCA's shared-responsibility assumption: 4 collisions instead of 1.
+- **Noisy positions** (σ = 0.1 m): 11 collisions instead of 1, and paths 2.3× the straight line.
+- **A radio range shorter than τ × closing speed** lets drones get closer than intended.
+- **Perfect symmetry** deadlocks without the small random jitter. It also exposed a division-by-zero bug, now fixed.
+- **Stale neighbor data** caused 29 collisions in the first version; fixed by sharing commanded velocities with timestamps.
+
 ## Course project scope
 
 Feedback from the live meeting: the original proposal is centralized, but the course expects a swarm (decentralized) approach.

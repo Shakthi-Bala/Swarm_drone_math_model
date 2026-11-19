@@ -58,6 +58,7 @@ After this change, the 50-drone swap had zero collisions.
 cd argos_env
 ctest --test-dir build                       # solver check without ARGoS
 experiments/phase1.sh                        # all sweep runs, ~40 min (2 in parallel)
+experiments/phase1_failures.sh               # failure cases, ~10 min
 .venv/bin/python experiments/phase1_report.py   # figures and tables below
 ```
 
@@ -132,9 +133,24 @@ ORCA flies the show with one graze (0.694 m, during landing), for 8% more distan
 2. **When traffic converges.** Time until the last drone arrives grows from 1.6× the straight-line time at 10 drones to 3.6× at 100 and 5.9× at 125. Detours grow from 14% to 73% longer than a straight line. Beyond about 100 drones on the 3.5 m sphere, where start spacing approaches the protected distance, the center jams. The last arrival time jumps and varies a lot between seeds: 27.5 s to 70 s at 125 drones.
 3. **When the vehicle can't follow ORCA's velocity changes.** ORCA's guarantee assumes instant velocity changes. With a 2 m/s² limit, dense traffic produces grazes. A bigger margin restores safety but costs time (last arrival 27 s → 37 s at 100 drones) and raises the minimum slot spacing from 0.9 m to 1.0 m, which makes point 1 worse. Acceleration-aware variants such as AVO and the quadrotor work in [3] address this directly.
 
+## Where ORCA fails
+
+Every case below was run in the simulator (`experiments/phase1.sh` and `experiments/phase1_failures.sh`). The 50-drone cases are compared with the normal 50-drone sphere swap: 1 collision over 3 seeds, closest approach 0.73 m on average, paths 1.36× the straight line.
+
+| Case | Setup | What happened | What helps |
+|---|---|---|---|
+| **Slots closer than the protected distance** | Ring slots 0.60 m and 0.75 m apart; the show's ring (0.75 m) and heart (0.78 m) | Formation never completes: 33% and 48% of drones at their slot after 40 s; 44% for the show's ring, 90% for its heart. Drones hover around their slots, pushing each other aside. | Design formations with slots ≥ 0.9 m apart (2 × protected radius), or shrink the radius once a drone is near its own slot. |
+| **Dense converging traffic** | 125 drones crossing a 3.5 m sphere | No crash, but the center jams. The last drone arrives after 44.5 s on average (27.5–70 s across seeds), against 7.5 s for straight flight, and drones fly 1.73× the straight distance. | Spread traffic out: stagger departures, use altitude layers. Better assignment (Phases 4–5) shortens crossings. |
+| **Acceleration limit** | 50–125 drones crossing | 12 grazes in the 12 runs with 50–125 drones, at most 5.5 cm overlap. ORCA assumes instant velocity changes; these drones are limited to 2 m/s². | A larger protected radius (0.5 m) removes them at 100 drones but slows the last arrival from 27 s to 37 s. Acceleration-aware variants (AVO, [3]). |
+| **Stale or inconsistent neighbor data** | 50-drone sphere, first version, which shared measured velocities without timestamps | 29 collisions; drones oscillated, because each pair based its shared avoidance on different numbers. | Fixed: share the commanded velocity with a timestamp and extrapolate positions (see above). |
+| **Perfect symmetry** | Two drones exactly head-on, no jitter | The idealized test deadlocks: both drones stop 0.90 m apart and hover forever. With the relative velocity exactly on the line between them, the first version also divided by zero and both drones' state became NaN. | Jitter of 0.01 m/s on the preferred velocity (on by default). Fixed the division: in the exact case each drone now sidesteps to its right. One no-jitter run in the simulator happened to resolve itself; don't rely on that. |
+| **Radio range too short** | Head-on with a 1.5 m radio range, well below τ × closing speed = 6 m | No collision, but drones learn about each other late: closest approach 0.76 m instead of 0.90 m. | Keep τ ≤ radio range ÷ closing speed, or fly slower near others. |
+| **A drone that doesn't cooperate** | 1 of 50 drones ignores ORCA and flies straight (a faulty or foreign drone), 3 seeds | 4 collisions (against 1), 2 of them involving that drone; closest approach 0.65 m on average, 0.57 m at worst. ORCA's guarantee assumes everyone takes half the responsibility. | Detect non-cooperating neighbors and take full responsibility for them: a plain velocity obstacle instead of the reciprocal one. |
+| **Noisy positioning** | Odometry noise σ = 0.1 m, 3 seeds | 11 collisions (against 1); closest approach 0.65 m on average. Noisy neighbor positions keep shifting the constraints, so drones swerve constantly: paths 2.3× the straight line. With σ = 0.05 m (1 seed): no collision, but paths 1.86×. | A protected margin of a few σ, and filtering positions before using them. |
+
 ## Limitations
 
-- Positions are exact (zero GPS noise) and the radio never drops packets. `--odom-noise` and a shorter `--comm-range` are the next robustness checks.
+- The main results use exact positions (zero GPS noise) and a radio that never drops packets. The failure cases above test noise and short range; packet loss isn't modeled.
 - Drones don't physically collide in the simulator; contacts are counted. Downwash between stacked drones isn't modeled.
 - 3 seeds per point. The trends are clear, but the spread at 125 drones shows that the dense end needs more seeds before quoting precise numbers.
 

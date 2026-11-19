@@ -12,6 +12,8 @@
 #   neighbors     closest neighbors considered           (10)
 #   gain          1/s, slows the approach near the slot  (1)
 #   jitter        m/s, preferred-velocity noise that breaks symmetric deadlocks (0.01)
+#   selfish_id    id of one drone that ignores ORCA and flies straight,
+#                 to test a non-cooperating drone (-1: none)
 #
 include "lib/show.bzz"
 
@@ -20,6 +22,7 @@ function init() {
   SEGMENT_TIME = param("segment_time", 25.0)
   GAIN = param("gain", 1.0)
   JITTER = param("jitter", 0.01)
+  SELFISH = param("selfish_id", -1)
   ORCA = {
     .tau = param("tau", 3.0),
     .radius = param("radius", 0.45),
@@ -38,7 +41,8 @@ function step() {
   nbr_update(5)
   var f = show_formation_at(time, SEGMENT_TIME)
   var pref = v3.add(vel_toward(formation_slot(f, id), GAIN), jitter())
-  command(orca_velocity(pref, nbr, ORCA))
+  if(id == SELFISH) command(pref)
+  else command(orca_velocity(pref, nbr, ORCA))
   nbr_share()
 }
 

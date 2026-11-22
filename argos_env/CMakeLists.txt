@@ -21,7 +21,15 @@ find_library(BUZZ_LIBRARY buzz REQUIRED)
 add_library(swarm_show MODULE
   plugin/show_controller.h plugin/show_controller.cpp
   plugin/show_loop_functions.h plugin/show_loop_functions.cpp
-  plugin/formations.h plugin/formations.cpp)
+  plugin/formations.h plugin/formations.cpp
+  plugin/orca.h plugin/orca.cpp)
 target_include_directories(swarm_show PRIVATE ${ARGOS_INCLUDE_DIR} ${BUZZ_INCLUDE_DIR} ${LUA_INCLUDE_DIR})
 target_link_libraries(swarm_show
   ${ARGOS_BUZZ} ${ARGOS_SPIRI} ${ARGOS_GENERIC} ${ARGOS_ENTITIES} ${ARGOS_CORE} ${BUZZ_LIBRARY})
+
+# Standalone check of the ORCA solver: ctest --test-dir build
+enable_testing()
+add_executable(orca_test tests/orca_test.cpp plugin/orca.cpp)
+target_include_directories(orca_test PRIVATE ${ARGOS_INCLUDE_DIR} ${LUA_INCLUDE_DIR})
+target_link_libraries(orca_test ${ARGOS_CORE})
+add_test(NAME orca COMMAND orca_test)

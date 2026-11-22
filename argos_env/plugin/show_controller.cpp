@@ -1,5 +1,6 @@
 #include "show_controller.h"
 #include <argos3/core/simulator/physics_engine/physics_engine.h>
+#include <sstream>
 
 /****************************************/
 /****************************************/
@@ -49,6 +50,36 @@ static void PushVec(buzzvm_t vm, const CVector3& c_v) {
    }
 }
 
+/* t[key] for a table object, nil if absent */
+static buzzobj_t TableGet(buzzvm_t vm, buzzobj_t t, const char* str_key) {
+   buzzvm_push(vm, t);
+   buzzvm_pushs(vm, buzzvm_string_register(vm, str_key, 1));
+   buzzvm_tget(vm);
+   buzzobj_t o = buzzvm_stack_at(vm, 1);
+   buzzvm_pop(vm);
+   return o;
+}
+
+static bool ToReal(buzzobj_t o, Real& f_out) {
+   if(o->o.type == BUZZTYPE_INT)   { f_out = o->i.value; return true; }
+   if(o->o.type == BUZZTYPE_FLOAT) { f_out = o->f.value; return true; }
+   return false;
+}
+
+static bool ToVec(buzzvm_t vm, buzzobj_t t, CVector3& c_out) {
+   if(t->o.type != BUZZTYPE_TABLE) return false;
+   Real x, y, z;
+   if(!ToReal(TableGet(vm, t, "x"), x) ||
+      !ToReal(TableGet(vm, t, "y"), y) ||
+      !ToReal(TableGet(vm, t, "z"), z)) return false;
+   c_out.Set(x, y, z);
+   return true;
+}
+
+static void CollectValues(const void*, void* pv_data, void* pv_out) {
+   static_cast<std::vector<buzzobj_t>*>(pv_out)->push_back(*static_cast<buzzobj_t*>(pv_data));
+}
+
 /****************************************/
 /****************************************/
 
@@ -95,6 +126,64 @@ static int BuzzFormationName(buzzvm_t vm) {
    return buzzvm_ret1(vm);
 }
 
+/*
+ * orca_velocity(pref, nbr, params)
+ *   pref    preferred velocity {.x, .y, .z}
+ *   nbr     {rid: {.p = position, .v = velocity}}, as kept by lib/show.bzz
+ *   params  {.tau, .radius, .max_neighbors, .walls}; missing fields keep defaults
+ */
+static int BuzzOrcaVelocity(buzzvm_t vm) {
+   buzzvm_lnum_assert(vm, 3);
+   const char* strFun = "orca_velocity(pref, nbr, params)";
+   CShowController* pcCtrl = GetController(vm);
+   buzzvm_lload(vm, 1); buzzobj_t tPref   = buzzvm_stack_at(vm, 1); buzzvm_pop(vm);
+   buzzvm_lload(vm, 2); buzzobj_t tNbr    = buzzvm_stack_at(vm, 1); buzzvm_pop(vm);
+   buzzvm_lload(vm, 3); buzzobj_t tParams = buzzvm_stack_at(vm, 1); buzzvm_pop(vm);
+   CVector3 cPref;
+   if(!ToVec(vm, tPref, cPref) || tNbr->o.type != BUZZTYPE_TABLE || tParams->o.type != BUZZTYPE_TABLE) {
+      buzzvm_seterror(vm, BUZZVM_ERROR_TYPE, "%s: expected a vector and two tables", strFun);
+      return vm->state;
+   }
+   orca::SParams sParams;
+   sParams.MaxSpeed = pcCtrl->GetMaxSpeed();
+   sParams.TimeStep = CPhysicsEngine::GetSimulationClockTick();
+   Real f;
+   if(ToReal(TableGet(vm, tParams, "tau"), f))           sParams.TimeHorizon = f;
+   if(ToReal(TableGet(vm, tParams, "radius"), f))        sParams.Radius = f;
+   if(ToReal(TableGet(vm, tParams, "max_neighbors"), f)) sParams.MaxNeighbors = static_cast<size_t>(f);
+   bool bWalls = ToReal(TableGet(vm, tParams, "walls"), f) && f != 0.0;
+
+   std::vector<buzzobj_t> vecEntries;
+   buzzdict_foreach(tNbr->t.value, CollectValues, &vecEntries);
+   std::vector<orca::SAgent> vecNeighbors;
+   for(buzzobj_t tEntry : vecEntries) {
+      orca::SAgent sAgent;
+      if(tEntry->o.type == BUZZTYPE_TABLE &&
+         ToVec(vm, TableGet(vm, tEntry, "p"), sAgent.Position) &&
+         ToVec(vm, TableGet(vm, tEntry, "v"), sAgent.Velocity))
+         vecNeighbors.push_back(sAgent);
+   }
+
+   orca::SAgent sSelf = pcCtrl->GetOwnState();
+   std::vector<orca::SPlane> vecWalls;
+   if(bWalls) {
+      /* Side walls and ceiling: never close the remaining gap faster than within tau */
+      const CVector3& cRoom = pcCtrl->GetRoomSize();
+      const CVector3 cNormals[5] = { -CVector3::X, CVector3::X, -CVector3::Y, CVector3::Y, -CVector3::Z };
+      const Real fGaps[5] = {
+         cRoom.GetX() / 2 - sSelf.Position.GetX(), cRoom.GetX() / 2 + sSelf.Position.GetX(),
+         cRoom.GetY() / 2 - sSelf.Position.GetY(), cRoom.GetY() / 2 + sSelf.Position.GetY(),
+         cRoom.GetZ() - sSelf.Position.GetZ() };
+      for(int i = 0; i < 5; ++i) {
+         Real fClearance = fGaps[i] - sParams.Radius;
+         if(fClearance > sParams.TimeHorizon * sParams.MaxSpeed) continue;
+         vecWalls.push_back({ -(fClearance / sParams.TimeHorizon) * cNormals[i], cNormals[i] });
+      }
+   }
+   PushVec(vm, orca::NewVelocity(sSelf, cPref, vecNeighbors, sParams, vecWalls));
+   return buzzvm_ret1(vm);
+}
+
 /****************************************/
 /****************************************/
 
@@ -127,6 +216,18 @@ void CShowController::Init(TConfigurationNode& t_node) {
       GetNodeAttributeOrDefault(t_node, "room_size",  m_cRoomSize,  m_cRoomSize);
       m_unNumDrones = m_tShow[0].Slots.size();
       GetNodeAttributeOrDefault(t_node, "num_drones", m_unNumDrones, m_unNumDrones);
+      /* "key=value;key=value", numbers only */
+      std::string strParams;
+      GetNodeAttributeOrDefault(t_node, "params", strParams, strParams);
+      m_vecParams.clear();
+      std::stringstream cParams(strParams);
+      std::string strItem;
+      while(std::getline(cParams, strItem, ';')) {
+         size_t unEq = strItem.find('=');
+         if(unEq == std::string::npos)
+            THROW_ARGOSEXCEPTION("Bad parameter \"" << strItem << "\", expected key=value");
+         m_vecParams.emplace_back(strItem.substr(0, unEq), std::stod(strItem.substr(unEq + 1)));
+      }
       m_pcNoiseRNG = CRandom::CreateRNG("argos");
    }
    catch(CARGoSException& ex) {
@@ -140,6 +241,7 @@ void CShowController::Init(TConfigurationNode& t_node) {
 
 void CShowController::Reset() {
    m_cCmdVel = CVector3::ZERO;
+   m_cLastCmdVel = CVector3::ZERO;
    m_bHavePrev = false;
    m_cOdomVel = CVector3::ZERO;
    m_unTick = 0;
@@ -158,6 +260,7 @@ void CShowController::ControlStep() {
    m_bHavePrev = true;
    ++m_unTick;
    /* Commands last one step: a script that stops calling set_velocity() hovers */
+   m_cLastCmdVel = m_cCmdVel;
    m_cCmdVel = CVector3::ZERO;
    CBuzzController::ControlStep();
    m_pcSpeed->SetLinearVelocity(m_cCmdVel);
@@ -182,6 +285,7 @@ void CShowController::UpdateSensors() {
       cPos += CVector3(m_pcNoiseRNG->Gaussian(m_fOdomNoise),
                        m_pcNoiseRNG->Gaussian(m_fOdomNoise),
                        m_pcNoiseRNG->Gaussian(m_fOdomNoise));
+   m_cOdomPos = cPos;
    CRadians cYaw, cPitch, cRoll;
    m_pcPos->GetReading().Orientation.ToEulerAngles(cYaw, cPitch, cRoll);
    buzzvm_pushs(m_tBuzzVM, buzzvm_string_register(m_tBuzzVM, "odom", 1));
@@ -207,6 +311,7 @@ buzzvm_state CShowController::RegisterFunctions() {
       { "formation_size",  BuzzFormationSize },
       { "formation_slot",  BuzzFormationSlot },
       { "formation_name",  BuzzFormationName },
+      { "orca_velocity",   BuzzOrcaVelocity },
    };
    for(auto& s : sFuns) {
       buzzvm_pushs(m_tBuzzVM, buzzvm_string_register(m_tBuzzVM, s.Name, 1));
@@ -224,6 +329,12 @@ buzzvm_state CShowController::RegisterFunctions() {
    TablePut(tCfg, "comm_range", m_fCommRange);
    TablePut(tCfg, "room_size",  m_cRoomSize);
    TablePut(tCfg, "dt",         static_cast<Real>(CPhysicsEngine::GetSimulationClockTick()));
+   buzzvm_pushs(m_tBuzzVM, buzzvm_string_register(m_tBuzzVM, "params", 1));
+   buzzvm_pusht(m_tBuzzVM);
+   buzzobj_t tParams = buzzvm_stack_at(m_tBuzzVM, 1);
+   buzzvm_gstore(m_tBuzzVM);
+   for(const auto& cParam : m_vecParams)
+      TablePut(tParams, cParam.first, cParam.second);
    return m_tBuzzVM->state;
 }
 

@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
 """Summarize and plot one or more runs from tools/run.py.
 
-Formation completion is computed from ground truth, independent of who was
-assigned where: a slot counts as filled when some drone is within --tol of it.
-With --segment-time, completion is also reported at the end of each formation's
-time window (the schedule used by lib/show.bzz: show_formation_at()).
+Two completion measures, both from ground truth:
+  occupancy  a slot is filled when any drone is within --tol of it; independent
+             of who was assigned where (Phases 2-5)
+  own slot   drone i is within --tol of slot i, its preassigned slot (Phase 1)
+
+With --segment-time, both are reported at the end of each formation's time window
+(the schedule of lib/show.bzz: show_formation_at()), together with arrival times
+counted from the window start:
+  t_full_F   first time every slot is occupied
+  t_mean_F   mean time a drone first reaches its own slot (drones that arrive)
+  t_last_F   first time every drone is at its own slot
+Occupancy can be complete from the start when drones swap places, which is why
+Phase 1 should use the own-slot times.
 
 Examples:
   tools/analyze.py results/naive_goto
@@ -44,6 +53,16 @@ def completion(pos, slots, tol):
     return (d.min(axis=1) < tol).mean(axis=1)
 
 
+def at_own_slot(pos, slots, tol):
+    """T x drones booleans: drone i within tol of slot i."""
+    return np.linalg.norm(pos - slots[None, :, :], axis=2) < tol
+
+
+def first_time(mask, times, t0, t1):
+    idx = np.nonzero(mask & (times >= t0) & (times <= t1))[0]
+    return round(float(times[idx[0]] - t0), 1) if len(idx) else ""
+
+
 def analyze(run, tol, seg_time, plot):
     with open(os.path.join(run, "summary.json")) as fh:
         s = json.load(fh)
@@ -51,6 +70,8 @@ def analyze(run, tol, seg_time, plot):
     times, pos = load_trajectory(os.path.join(run, "trajectory.csv"))
     metrics = np.loadtxt(os.path.join(run, "metrics.csv"), delimiter=",", skiprows=1, ndmin=2)
     comp = {f: completion(pos, slots, tol) for f, (_, slots) in enumerate(forms) if f > 0}
+    own = {f: at_own_slot(pos, slots, tol) for f, (_, slots) in enumerate(forms)
+           if f > 0 and len(slots) == pos.shape[1]}
 
     row = {
         "run": os.path.basename(os.path.normpath(run)),
@@ -68,10 +89,16 @@ def analyze(run, tol, seg_time, plot):
         if seg_time:
             end = f * seg_time
             k = np.searchsorted(times, end, side="right") - 1
+            start = (f - 1) * seg_time
             row[f"end_{f}_{name}"] = round(float(c[k]), 3) if 0 <= k < len(times) else ""
-            # first time the formation was complete, counted from its window start
-            full = np.nonzero((c >= 1.0) & (times >= (f - 1) * seg_time) & (times <= end))[0]
-            row[f"t_full_{f}_{name}"] = round(float(times[full[0]] - (f - 1) * seg_time), 1) if len(full) else ""
+            row[f"t_full_{f}_{name}"] = first_time(c >= 1.0, times, start, end)
+            if f in own:
+                o = own[f]
+                row[f"own_end_{f}_{name}"] = round(float(o[k].mean()), 3) if 0 <= k < len(times) else ""
+                arrivals = [first_time(o[:, i], times, start, end) for i in range(o.shape[1])]
+                arrived = [a for a in arrivals if a != ""]
+                row[f"t_mean_{f}_{name}"] = round(float(np.mean(arrived)), 1) if arrived else ""
+                row[f"t_last_{f}_{name}"] = first_time(o.all(axis=1), times, start, end)
 
     if plot:
         import matplotlib

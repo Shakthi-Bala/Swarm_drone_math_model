@@ -14,8 +14,7 @@ function init() {
 }
 
 function step() {
-  nbr_share()          # tell neighbors my position and velocity
-  nbr_prune(5)         # forget neighbors silent for more than 5 ticks
+  nbr_update(5)        # neighbors heard within the last 5 ticks, positions brought up to date
 
   var f = show_formation_at(time, SEGMENT_TIME)
   if(f != my_formation) {
@@ -30,6 +29,7 @@ function step() {
   # (e.g. ORCA using nbr[rid].p and nbr[rid].v).
   var v = vel_toward(goal, 1.0)
   command(v)
+  nbr_share()          # tell neighbors my position and the velocity just commanded
 }
 
 function reset() {

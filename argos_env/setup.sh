@@ -11,6 +11,9 @@ echo "== Building plugin"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build -j"$(nproc)"
 
+echo "== ORCA solver test"
+ctest --test-dir build --output-on-failure
+
 echo "== Python environment (.venv)"
 if [ ! -x .venv/bin/python ]; then
   python3 -m venv .venv

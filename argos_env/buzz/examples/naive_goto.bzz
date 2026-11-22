@@ -16,12 +16,12 @@ function init() {
 }
 
 function step() {
-  nbr_share()
-  nbr_prune(5)
+  nbr_update(5)
 
   var f = show_formation_at(time, SEGMENT_TIME)
   var target = formation_slot(f, id)
   command(vel_toward(target, GAIN))
+  nbr_share()
 
   debug.print(formation_name(f), " n=", size(nbr))
 }

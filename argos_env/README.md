@@ -58,6 +58,51 @@ cp buzz/template.bzz buzz/phase1.bzz
 
 Each run writes to `results/<name>/`. Use a different `--name` per run so results aren't overwritten.
 
+## Phase 3 (modular): probabilistic assignment + optional claims + optional ORCA
+
+`buzz/phases/phase3_modular.bzz` is the Phase 3 controller. Every drone picks a
+formation slot probabilistically from local information (nearer slots weighted by
+`exp(-beta * distance)`). Two independent layers are toggled with `--param`:
+
+- `use_claims` — coordination in the assignment: a drone broadcasts the slot it
+  wants and yields to any in-range neighbor that wants it from closer.
+- `use_orca` — ORCA as a reactive local planner underneath the assignment
+  (`orca_velocity`), bending the straight-line velocity to stay collision-free.
+
+The two toggles give four configurations:
+
+```bash
+PHASE=buzz/phases/phase3_modular.bzz
+
+# 1. Probabilistic baseline (no coordination, no avoidance)
+.venv/bin/python tools/run.py $PHASE --name phase3_modular/baseline/seed1 --seed 1
+
+# 2. Probabilistic + ORCA
+.venv/bin/python tools/run.py $PHASE --name phase3_modular/orca/seed1 --seed 1 \
+    --param use_orca=1
+
+# 3. Probabilistic + Claims
+.venv/bin/python tools/run.py $PHASE --name phase3_modular/claims/seed1 --seed 1 \
+    --param use_claims=1
+
+# 4. Probabilistic + ORCA + Claims
+.venv/bin/python tools/run.py $PHASE --name phase3_modular/orca_claims/seed1 --seed 1 \
+    --param use_orca=1 --param use_claims=1
+
+# analyze / watch any run
+.venv/bin/python tools/analyze.py results/phase3_modular/orca_claims/seed1 --segment-time 25
+.venv/bin/python tools/render.py  results/phase3_modular/orca_claims/seed1 --segment-time 25 --gif
+```
+
+Default (no `--param`) is the baseline (both layers off). Other tunables:
+`beta`, `pick_range` (assignment), `tau`, `radius`, `neighbors` (ORCA),
+`claim_age`, `eps` (claims). ORCA needs the compiled plugin, so run `./setup.sh`
+(or rebuild `build/`) first.
+
+**Note on paths with spaces:** ARGoS fails to load files from a path containing a
+space. If the repo lives under such a path, run through a space-free symlink, e.g.
+`ln -sfn "<abs>/argos_env" /tmp/argosenv` and call the tools from `/tmp/argosenv`.
+
 ## What a drone knows
 
 | Source | Buzz name | Notes |

@@ -103,6 +103,40 @@ Default (no `--param`) is the baseline (both layers off). Other tunables:
 space. If the repo lives under such a path, run through a space-free symlink, e.g.
 `ln -sfn "<abs>/argos_env" /tmp/argosenv` and call the tools from `/tmp/argosenv`.
 
+## Phase 4: single-item auction
+
+Phase 4 replaces the Phase 3 assignment with a **distributed single-item auction**:
+at each formation a drone bids on slots (value = `r0 - distance`), raises a slot's
+price above the second-best by `eps`, and keeps the slot while it holds the highest
+price (max-consensus over the radio). One auction per formation, one slot per drone.
+Full write-up and results in [docs/phase4/](docs/phase4/README.md).
+
+Three controllers in `buzz/phases/`:
+
+- `phase4_auction.bzz` — the base auction.
+- `phase4_auction_v2.bzz` — adds four improvement toggles (`freeze`, `switch`,
+  `eps_scale`, `warm`) for the ablation study; only `eps_scale` helped.
+- `phase4_auction_v3.bzz` — the **final decide-then-fly** controller: each drone
+  freezes its position and hovers for a short `decide_time` while the auction
+  settles (eps-scaled), then flies to its committed slot without re-bidding.
+
+```bash
+PHASE=buzz/phases/phase4_auction_v3.bzz
+
+# final auction, assignment only
+.venv/bin/python tools/run.py $PHASE --name phase4/v3/seed1 --seed 1 --param decide_time=3
+# with ORCA underneath (collision-free)
+.venv/bin/python tools/run.py $PHASE --name phase4/v3_orca/seed1 --seed 1 \
+    --param decide_time=3 --param use_orca=1
+# analyze / watch
+.venv/bin/python tools/analyze.py results/phase4/v3/seed1 --segment-time 25
+.venv/bin/python tools/render.py  results/phase4/v3/seed1 --segment-time 25 --gif
+```
+
+Tunables: `decide_time`, `pick_range`, `beta`→`r0`/`eps` (auction), `use_orca`,
+`tau`, `radius`, `neighbors` (ORCA). The offline optimal assignment distance (the
+Phase 4/5 yardstick) is computed with `scipy.optimize.linear_sum_assignment`.
+
 ## What a drone knows
 
 | Source | Buzz name | Notes |

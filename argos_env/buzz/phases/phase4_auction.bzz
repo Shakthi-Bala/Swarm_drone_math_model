@@ -1,0 +1,169 @@
+#
+# Phase 4: auction-based single assignment (distributed Bertsekas), with an
+# optional ORCA local planner underneath.
+#
+# No central solver. For each formation the drones run a distributed auction over
+# the slots: a slot j carries a price. A drone's value for slot j is (R0 - distance)
+# so nearer slots are worth more. An unassigned drone bids on the slot that
+# maximizes (value - price), raising that slot's price by (best - secondBest + eps);
+# this frees whoever held it. Drones broadcast their bid {slot, price, id} and keep,
+# per slot, the highest price heard and who set it (max-consensus). A drone owns a
+# slot while it holds that slot's highest price; if outbid it re-bids next step. The
+# eps increment guarantees the auction terminates. Range-limited radio makes the
+# local auctions imperfect globally -- that gap is the coordination cost we measure.
+#
+# This is the proper version of Phase 2's "claims": claims is a degenerate auction
+# (distance as the bid, no prices); the price mechanism here resolves chains of
+# conflicts and drives total distance toward the optimum.
+#
+# Navigation: straight-line preferred velocity to the owned slot; if use_orca,
+# orca_velocity bends it to stay collision-free.
+#
+# Tunable via run.py --param KEY=VALUE:
+#   segment_time(25) gain(1) jitter(0.01) pick_range(8)
+#   r0(100) eps(0.05) bid_age(5)
+#   use_orca(0) tau(3) radius(0.45) neighbors(10)
+#
+include "lib/show.bzz"
+
+prices = {}            # prices[j] = { .p = price, .owner = id, .tick }
+
+function init() {
+  nbr_init()
+  bids_init()
+  SEGMENT_TIME = param("segment_time", 25.0)
+  GAIN        = param("gain", 1.0)
+  JITTER      = param("jitter", 0.01)
+  PICK_RANGE  = param("pick_range", 8.0)
+  R0          = param("r0", 100.0)
+  EPS         = param("eps", 0.05)
+  BID_AGE     = param("bid_age", 5)
+  USE_ORCA    = param("use_orca", 0)
+  ORCA = {
+    .tau = param("tau", 3.0),
+    .radius = param("radius", 0.45),
+    .max_neighbors = param("neighbors", 10),
+    .walls = 1
+  }
+  my_formation = -1
+  my_slot = -1
+  my_bid = -1000000.0
+}
+
+# ---- bid exchange (radio channel "bid"), max price per slot ----
+function bids_init() {
+  prices = {}
+  neighbors.listen("bid", function(vid, value, rid) {
+    var j = value.j
+    if(prices[j] == nil) {
+      prices[j] = { .p = value.p, .owner = value.owner, .tick = tick }
+    }
+    else {
+      if(value.p > prices[j].p) {
+        prices[j] = { .p = value.p, .owner = value.owner, .tick = tick }
+      }
+    }
+  })
+}
+
+function price_of(j) {
+  if(prices[j] == nil) return 0.0
+  return prices[j].p
+}
+
+function set_price(j, p) {
+  prices[j] = { .p = p, .owner = id, .tick = tick }
+}
+
+# Re-bid: pick the slot maximizing (value - price) over in-range slots and raise
+# its price above the second best by eps. Falls back to the nearest slot.
+function rebid(f) {
+  var n = formation_size(f)
+  var bi = -1
+  var v1 = -1000000000.0
+  var v2 = -1000000000.0
+  var i = 0
+  while(i < n) {
+    var d = v3.dist(odom.position, formation_slot(f, i))
+    if(d <= PICK_RANGE) {
+      var val = (R0 - d) - price_of(i)
+      if(val > v1) {
+        v2 = v1
+        v1 = val
+        bi = i
+      }
+      else {
+        if(val > v2) v2 = val
+      }
+    }
+    i = i + 1
+  }
+  if(bi < 0) {
+    # nothing in range: take the nearest slot with a strong bid
+    var bestd = 1000000000.0
+    var bn = 0
+    i = 0
+    while(i < n) {
+      var d = v3.dist(odom.position, formation_slot(f, i))
+      if(d < bestd) {
+        bestd = d
+        bn = i
+      }
+      i = i + 1
+    }
+    bi = bn
+    v2 = v1   # single candidate: increment is just eps + a margin
+  }
+  var inc = (v1 - v2) + EPS
+  if(inc < EPS) inc = EPS
+  my_bid = price_of(bi) + inc
+  set_price(bi, my_bid)
+  my_slot = bi
+}
+
+function jitter() {
+  return v3.new(math.rng.uniform(-1.0 * JITTER, JITTER),
+                math.rng.uniform(-1.0 * JITTER, JITTER),
+                math.rng.uniform(-1.0 * JITTER, JITTER))
+}
+
+function step() {
+  nbr_update(5)
+
+  var f = show_formation_at(time, SEGMENT_TIME)
+  if(f != my_formation) {        # new formation: fresh auction
+    my_formation = f
+    prices = {}
+    my_slot = -1
+    my_bid = -1000000.0
+  }
+
+  # lose my slot if a neighbor now holds its highest price
+  if(my_slot >= 0) {
+    if(prices[my_slot] != nil) {
+      if(prices[my_slot].owner != id) my_slot = -1
+    }
+  }
+  if(my_slot < 0) rebid(f)
+
+  # defend/announce my current bid
+  neighbors.broadcast("bid", { .j = my_slot, .p = my_bid, .owner = id })
+
+  var goal = formation_slot(f, my_slot)
+  var pref = v3.add(vel_toward(goal, GAIN), jitter())
+  if(USE_ORCA == 1) {
+    command(orca_velocity(pref, nbr, ORCA))
+  }
+  else {
+    command(pref)
+  }
+
+  nbr_share()
+}
+
+function reset() {
+  init()
+}
+
+function destroy() {
+}

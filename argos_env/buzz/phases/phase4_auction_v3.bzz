@@ -1,0 +1,180 @@
+#
+# Phase 4 (v3): decide-then-fly distributed auction.
+#
+# The fix the variation study pointed to: separate assignment from motion.
+# At the start of each formation every drone freezes its position and HOLDS STILL
+# for a short decide window, during which the distributed Bertsekas auction runs
+# (with eps-scaling) on those frozen positions until it settles. After the window
+# the assignment is fixed: the drone flies straight to its committed slot and does
+# NOT re-bid, so there is no thrashing. ORCA (use_orca) runs underneath during the
+# fly phase.
+#
+# This keeps the auction quasi-static (its assumption) and gives a clean 1:1-ish
+# assignment from the drones' real positions, then a direct flight.
+#
+# Params: segment_time(25) decide_time(3) gain(1) jitter(0.01) pick_range(8)
+#         r0(100) eps(0.05) use_orca(0) tau(3) radius(0.45) neighbors(10)
+#
+include "lib/show.bzz"
+
+prices = {}
+bid_pos = { .x = 0.0, .y = 0.0, .z = 0.0 }
+bs_i = -1
+bs_v1 = 0.0
+bs_v2 = 0.0
+
+function init() {
+  nbr_init()
+  bids_init()
+  SEGMENT_TIME = param("segment_time", 25.0)
+  DECIDE_TIME  = param("decide_time", 3.0)
+  GAIN        = param("gain", 1.0)
+  JITTER      = param("jitter", 0.01)
+  PICK_RANGE  = param("pick_range", 8.0)
+  R0          = param("r0", 100.0)
+  EPS         = param("eps", 0.05)
+  USE_ORCA    = param("use_orca", 0)
+  ORCA = {
+    .tau = param("tau", 3.0),
+    .radius = param("radius", 0.45),
+    .max_neighbors = param("neighbors", 10),
+    .walls = 1
+  }
+  my_formation = -1
+  my_slot = -1
+  my_bid = -1000000.0
+}
+
+function bids_init() {
+  prices = {}
+  neighbors.listen("bid", function(vid, value, rid) {
+    var j = value.j
+    if(prices[j] == nil) {
+      prices[j] = { .p = value.p, .owner = value.owner, .tick = tick }
+    }
+    else {
+      if(value.p > prices[j].p) {
+        prices[j] = { .p = value.p, .owner = value.owner, .tick = tick }
+      }
+    }
+  })
+}
+
+function price_of(j) {
+  if(prices[j] == nil) return 0.0
+  return prices[j].p
+}
+
+function set_price(j, p) {
+  prices[j] = { .p = p, .owner = id, .tick = tick }
+}
+
+# eps scaled large -> small across the decide window (tf in [0, DECIDE_TIME])
+function eps_decide(tf) {
+  var frac = tf / DECIDE_TIME
+  if(frac < 0.0) frac = 0.0
+  if(frac > 1.0) frac = 1.0
+  return EPS * (1.0 + 9.0 * (1.0 - frac))
+}
+
+# scan in-range slots (from frozen bid_pos) for top-two (value - price)
+function scan_best(f) {
+  var n = formation_size(f)
+  bs_i = -1
+  bs_v1 = -1000000000.0
+  bs_v2 = -1000000000.0
+  var i = 0
+  while(i < n) {
+    var d = v3.dist(bid_pos, formation_slot(f, i))
+    if(d <= PICK_RANGE) {
+      var val = (R0 - d) - price_of(i)
+      if(val > bs_v1) {
+        bs_v2 = bs_v1
+        bs_v1 = val
+        bs_i = i
+      }
+      else {
+        if(val > bs_v2) bs_v2 = val
+      }
+    }
+    i = i + 1
+  }
+}
+
+function commit_bid(f, e) {
+  scan_best(f)
+  if(bs_i < 0) {
+    var n = formation_size(f)
+    var bestd = 1000000000.0
+    var bn = 0
+    var i = 0
+    while(i < n) {
+      var d = v3.dist(bid_pos, formation_slot(f, i))
+      if(d < bestd) {
+        bestd = d
+        bn = i
+      }
+      i = i + 1
+    }
+    bs_i = bn
+    bs_v2 = bs_v1
+  }
+  var inc = (bs_v1 - bs_v2) + e
+  if(inc < e) inc = e
+  my_bid = price_of(bs_i) + inc
+  set_price(bs_i, my_bid)
+  my_slot = bs_i
+}
+
+function jitter() {
+  return v3.new(math.rng.uniform(-1.0 * JITTER, JITTER),
+                math.rng.uniform(-1.0 * JITTER, JITTER),
+                math.rng.uniform(-1.0 * JITTER, JITTER))
+}
+
+function step() {
+  nbr_update(5)
+
+  var f = show_formation_at(time, SEGMENT_TIME)
+  var tf = time - (f - 1) * SEGMENT_TIME
+  if(f != my_formation) {
+    my_formation = f
+    prices = {}
+    my_slot = -1
+    my_bid = -1000000.0
+    bid_pos = v3.new(odom.position.x, odom.position.y, odom.position.z)
+  }
+
+  if(tf < DECIDE_TIME) {
+    # decide phase: auction on frozen positions, hold still
+    if(my_slot >= 0) {
+      if(prices[my_slot] != nil) {
+        if(prices[my_slot].owner != id) my_slot = -1
+      }
+    }
+    if(my_slot < 0) commit_bid(f, eps_decide(tf))
+    neighbors.broadcast("bid", { .j = my_slot, .p = my_bid, .owner = id })
+    command(v3.zero())
+  }
+  else {
+    # fly phase: assignment fixed, no re-bidding
+    if(my_slot < 0) commit_bid(f, EPS)
+    var goal = formation_slot(f, my_slot)
+    var pref = v3.add(vel_toward(goal, GAIN), jitter())
+    if(USE_ORCA == 1) {
+      command(orca_velocity(pref, nbr, ORCA))
+    }
+    else {
+      command(pref)
+    }
+  }
+
+  nbr_share()
+}
+
+function reset() {
+  init()
+}
+
+function destroy() {
+}

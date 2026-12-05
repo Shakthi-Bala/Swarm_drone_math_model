@@ -75,6 +75,8 @@ def main():
     ap.add_argument("run")
     ap.add_argument("--segment-time", type=float, required=True,
                     help="seconds per formation; each still is taken 1 s before its window ends")
+    ap.add_argument("--start-offset", type=float, default=0.0,
+                    help="seconds before the show clock starts (e.g. Phase 5 planning time on the pad)")
     ap.add_argument("--out", help="still image path (default <run>/plots/formations.png)")
     ap.add_argument("--cols", type=int, default=4)
     ap.add_argument("--include-land", action="store_true", help="also show formations named 'land'")
@@ -91,7 +93,7 @@ def main():
     for f in range(1, len(names)):
         if names[f] == "land" and not args.include_land:
             continue  # same picture as the launch pad
-        t = f * args.segment_time - 1.0
+        t = args.start_offset + f * args.segment_time - 1.0
         if t <= times[-1]:
             shots.append((t, f"{f}  {names[f]}"))
     rows = int(np.ceil(len(shots) / args.cols))
@@ -119,7 +121,10 @@ def main():
             ax.cla()
             draw_room(ax, room)
             draw_drones(ax, times, pos, k, colors)
-            f = min(int(times[k] // args.segment_time) + 1, len(names) - 1)
+            if times[k] < args.start_offset:
+                ax.set_title(f"t = {times[k]:5.1f} s    planning on the pad", fontsize=11, y=0.95)
+                return
+            f = min(int((times[k] - args.start_offset) // args.segment_time) + 1, len(names) - 1)
             ax.set_title(f"t = {times[k]:5.1f} s    target: {names[f]}", fontsize=11, y=0.95)
 
         anim = animation.FuncAnimation(fig, frame, frames=ks)

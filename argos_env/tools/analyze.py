@@ -44,7 +44,7 @@ def completion(pos, slots, tol):
     return (d.min(axis=1) < tol).mean(axis=1)
 
 
-def analyze(run, tol, seg_time, plot):
+def analyze(run, tol, seg_time, plot, offset=0.0):
     with open(os.path.join(run, "summary.json")) as fh:
         s = json.load(fh)
     forms = load_formations(os.path.join(run, "formations.csv"))
@@ -66,12 +66,12 @@ def analyze(run, tol, seg_time, plot):
         name = forms[f][0]
         row[f"best_{f}_{name}"] = round(float(c.max()), 3)
         if seg_time:
-            end = f * seg_time
+            end = offset + f * seg_time
             k = np.searchsorted(times, end, side="right") - 1
             row[f"end_{f}_{name}"] = round(float(c[k]), 3) if 0 <= k < len(times) else ""
             # first time the formation was complete, counted from its window start
-            full = np.nonzero((c >= 1.0) & (times >= (f - 1) * seg_time) & (times <= end))[0]
-            row[f"t_full_{f}_{name}"] = round(float(times[full[0]] - (f - 1) * seg_time), 1) if len(full) else ""
+            full = np.nonzero((c >= 1.0) & (times >= offset + (f - 1) * seg_time) & (times <= end))[0]
+            row[f"t_full_{f}_{name}"] = round(float(times[full[0]] - offset - (f - 1) * seg_time), 1) if len(full) else ""
 
     if plot:
         import matplotlib
@@ -90,7 +90,7 @@ def analyze(run, tol, seg_time, plot):
             ax[2].plot(times, c, label=f"{f}: {forms[f][0]}")
         if seg_time:
             for f in comp:
-                ax[2].axvline(f * seg_time, color="0.8", lw=0.8)
+                ax[2].axvline(offset + f * seg_time, color="0.8", lw=0.8)
         ax[2].set_ylabel(f"completion (tol {tol} m)"); ax[2].set_xlabel("time (s)")
         ax[2].set_ylim(0, 1.05); ax[2].legend(ncol=4, fontsize=8)
         fig.tight_layout(); fig.savefig(os.path.join(out, "timeline.png"), dpi=90); plt.close(fig)
@@ -112,11 +112,13 @@ def main():
     ap.add_argument("runs", nargs="+", help="results folders")
     ap.add_argument("--tol", type=float, default=0.3, help="slot filled if a drone is this close (m)")
     ap.add_argument("--segment-time", type=float, help="seconds per formation in the show schedule")
+    ap.add_argument("--start-offset", type=float, default=0.0,
+                    help="seconds before the show clock starts (e.g. Phase 5 planning time on the pad)")
     ap.add_argument("--csv", help="also write the table to this CSV")
     ap.add_argument("--no-plot", action="store_true")
     args = ap.parse_args()
 
-    rows = [analyze(r, args.tol, args.segment_time, not args.no_plot) for r in args.runs]
+    rows = [analyze(r, args.tol, args.segment_time, not args.no_plot, args.start_offset) for r in args.runs]
     keys = list(dict.fromkeys(k for r in rows for k in r))
     for r in rows:
         print(f"== {r['run']}")

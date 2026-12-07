@@ -1,0 +1,141 @@
+#
+# Phase 2: greedy assignment (no preassigned slots).
+#
+# At the start of every formation window each drone picks, on its own, the
+# closest slot of the new formation to where it is right now.
+#
+#   USE_CLAIMS = 0   "blind" greedy: no coordination at all. Two drones can pick
+#                    the same slot, and nothing ever resolves it.
+#   USE_CLAIMS = 1   greedy + claims: each drone broadcasts the slot it wants and
+#                    its distance to it. A drone yields a slot to any neighbor in
+#                    radio range that claims the same slot from closer (ties:
+#                    lower id wins) and re-picks the closest slot not yet claimed
+#                    by a neighbor that outranks it.
+#
+# Navigation is still the straight-line controller of the template (no collision
+# avoidance), so that failures attributable to the assignment are visible on their
+# own. Swap in your Phase 1 ORCA velocity at the marked line when you have it.
+#
+include "lib/show.bzz"
+
+SEGMENT_TIME = 25.0   # seconds per formation (keep in sync with analyze.py --segment-time)
+GAIN = 1.0
+USE_CLAIMS = 1
+CLAIM_AGE = 5         # ticks before a neighbor's claim is forgotten
+EPS = 0.05            # m; distances closer than this count as a tie
+
+claims = {}           # claims[rid] = { .f, .s, .d, .tick }
+
+function claims_init() {
+  claims = {}
+  neighbors.listen("claim", function(vid, value, rid) {
+    claims[rid] = { .f = value.f, .s = value.s, .d = value.d, .tick = tick }
+  })
+}
+
+function claims_prune(max_age) {
+  var fresh = {}
+  foreach(claims, function(rid, c) {
+    if(tick - c.tick <= max_age) fresh[rid] = c
+  })
+  claims = fresh
+}
+
+# Distance from me to slot s of formation f
+function slot_dist(f, s) {
+  return v3.dist(odom.position, formation_slot(f, s))
+}
+
+# 1 if some neighbor outranks me for slot s of formation f. My distance to it is d.
+# (Globals are used because Buzz closures are only safe with globals.)
+function lost_claim(f, s, d) {
+  chk_f = f
+  chk_s = s
+  chk_d = d
+  lost = 0
+  foreach(claims, function(rid, c) {
+    if(c.f == chk_f and c.s == chk_s) {
+      if(c.d < chk_d - EPS) lost = 1
+      else if(c.d < chk_d + EPS and rid < id) lost = 1
+    }
+  })
+  return lost
+}
+
+# Closest slot of formation f that no outranking neighbor has claimed
+function pick_slot(f) {
+  var n = formation_size(f)
+  var best = -1
+  var bestd = 1000000.0
+  var d = 0.0
+  var s = 0
+  while(s < n) {
+    d = slot_dist(f, s)
+    if(d < bestd) {
+      if(USE_CLAIMS == 0) {
+        best = s
+        bestd = d
+      }
+      else if(lost_claim(f, s, d) == 0) {
+        best = s
+        bestd = d
+      }
+    }
+    s = s + 1
+  }
+  if(best < 0) {
+    # everything nearby is claimed by someone who outranks me: take the plain closest
+    s = 0
+    while(s < n) {
+      d = slot_dist(f, s)
+      if(d < bestd) {
+        best = s
+        bestd = d
+      }
+      s = s + 1
+    }
+  }
+  return best
+}
+
+function init() {
+  nbr_init()
+  claims_init()
+  my_formation = -1
+  my_slot = -1
+}
+
+function step() {
+  nbr_share()
+  nbr_prune(5)
+  claims_prune(CLAIM_AGE)
+
+  var f = show_formation_at(time, SEGMENT_TIME)
+  if(f != my_formation) {
+    my_formation = f
+    my_slot = -1                     # new formation: choose again
+  }
+
+  # Give up my slot if a neighbor outranks me for it
+  if(USE_CLAIMS == 1 and my_slot >= 0) {
+    if(lost_claim(f, my_slot, slot_dist(f, my_slot)) == 1) my_slot = -1
+  }
+  if(my_slot < 0) my_slot = pick_slot(f)
+
+  if(USE_CLAIMS == 1) {
+    neighbors.broadcast("claim", { .f = f, .s = my_slot, .d = slot_dist(f, my_slot) })
+  }
+
+  var goal = formation_slot(f, my_slot)
+  # TODO (Phase 1 integration): replace with the ORCA velocity toward goal
+  command(vel_toward(goal, GAIN))
+
+  debug.print(formation_name(f), " slot=", my_slot, " n=", size(nbr))
+}
+
+function reset() {
+  init()
+}
+
+function destroy() {
+}

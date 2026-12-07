@@ -1,0 +1,434 @@
+#
+# Phase 5: auction-based BUNDLE assignment with CBBA
+#   (Choi, Brunet, How, "Consensus-based decentralized auctions for robust task
+#    allocation", IEEE T-RO 2009)
+#
+# Tasks:   every slot of every formation 1..NF   (g = (f - 1) * NS + s).
+# Bundle:  an ordered sequence of NF tasks, one per formation, in show order. The
+#          score of a task is  REWARD - distance from the previous task in the
+#          bundle (the pad position for formation 1), so a bundle's total score is
+#          the whole-show distance and a drone bids for the entire show at once.
+# Phases:  CBBA alternates (1) bundle building and (2) consensus/conflict
+#          resolution with the full CBBA rule table (Table 1 of the paper):
+#          update / reset / leave, driven by bids and by per-agent timestamps.
+#          Outbid on a bundle item => release it and every item added after it.
+#
+# Schedule: the drones sit on the launch pad for PLAN_TIME seconds and run the
+#   auction over the radio (pad radio graph is connected, hop diameter 4). The
+#   show clock starts at PLAN_TIME: formation f is the target from
+#   PLAN_TIME + (f-1)*SEGMENT_TIME to PLAN_TIME + f*SEGMENT_TIME.
+#   => run with  --duration (PLAN_TIME + 230)  and analyze with --start-offset PLAN_TIME.
+#
+# Radio budget: rab_data_size is 2000 bytes per drone per step, so the task table
+#   (NF * NS entries of bid + winner, plus one timestamp row) cannot go out in one
+#   message. Each step a drone broadcasts ONE CHUNK of CHUNK consecutive tasks
+#   together with that chunk's timestamp vector (about 100 table entries, roughly
+#   1 kB). Timestamps are kept per chunk so a chunk is a consistent unit of
+#   information. Chunk index is staggered by robot id.
+#
+# Navigation: straight line to the assigned slot (no collision avoidance, as in
+#   naive_goto). Replace nav_velocity() with the Phase 1 ORCA velocity.
+#
+include "lib/show.bzz"
+
+PLAN_TIME = 45.0      # s on the pad before the show starts (keep in sync with analyze.py --start-offset)
+SEGMENT_TIME = 25.0   # s per formation
+GAIN = 1.0
+CHUNK = 25            # tasks per radio message (raise to 50 for faster consensus if the radio budget allows)
+REWARD = 100.0        # constant added to every score so all bids are positive (m)
+
+NONE = -1             # "no winner"
+ZOFF = 1000           # message layout: key j = bid of task j, ZOFF + j = winner, SOFF + m = timestamp of agent m
+SOFF = 2000
+
+NF = 0                # formations that are tasks (1..NF)
+NS = 0                # slots per formation
+NT = 0                # NF * NS
+NA = 0                # number of drones
+NCH = 0               # number of chunks
+
+cb_y = {}             # cb_y[g]  : highest bid I know for task g (integer millimetres of score)
+cb_z = {}             # cb_z[g]  : winner I believe in (robot id or NONE)
+cb_ts = {}            # cb_ts[c * NA + m] : last time I heard (directly or indirectly) from m about chunk c
+cb_bundle = {}        # cb_bundle[n] : n-th task added to my bundle
+cb_nb = 0             # bundle length
+cb_pf = {}            # cb_pf[f] : my slot in formation f, or -1
+cb_gx = {}            # task coordinates, by g
+cb_gy = {}
+cb_gz = {}
+cb_inbox = {}         # last chunk message from each neighbor, processed in step()
+cb_stx = 0.0          # my start position (pad slot)
+cb_sty = 0.0
+cb_stz = 0.0
+
+#
+# Strict total order on (bid, owner): higher bid wins, equal bids go to the lower id.
+#
+function cb_win(ya, za, yb, zb) {
+  if(ya > yb) return 1
+  if(ya == yb and za < zb) return 1
+  return 0
+}
+
+# 1 if the sender (message m, chunk timestamp base) has newer information about agent x than I do
+function cb_newer(m, base, x) {
+  if(m[SOFF + x] > cb_ts[base + x]) return 1
+  return 0
+}
+
+#
+# CBBA conflict resolution for one task g.
+# k = sender, (zk, yk) = sender's winner and bid for g, m = sender's message.
+# act: 0 leave, 1 update, 2 reset.
+#
+function cb_rule(g, zk, yk, k, m, base) {
+  var zi = cb_z[g]
+  var yi = cb_y[g]
+  var act = 0
+  var other = 0
+  var n = 0
+
+  if(zk == k) {
+    # sender thinks it owns g
+    if(zi == id) {
+      if(cb_win(yk, k, yi, id) == 1) act = 1
+    }
+    else if(zi == k) {
+      act = 1
+    }
+    else if(zi != NONE) {
+      if(cb_newer(m, base, zi) == 1) act = 1
+      else if(cb_win(yk, k, yi, zi) == 1) act = 1
+    }
+    else {
+      act = 1
+    }
+  }
+  else if(zk == id) {
+    # sender thinks I own g
+    if(zi == k) {
+      act = 2
+    }
+    else if(zi != id and zi != NONE) {
+      if(cb_newer(m, base, zi) == 1) act = 2
+    }
+  }
+  else if(zk != NONE) {
+    # sender thinks a third robot (other = zk) owns g
+    other = zk
+    if(zi == id) {
+      if(cb_newer(m, base, other) == 1 and cb_win(yk, other, yi, id) == 1) act = 1
+    }
+    else if(zi == k) {
+      if(cb_newer(m, base, other) == 1) act = 1
+      else act = 2
+    }
+    else if(zi == other) {
+      if(cb_newer(m, base, other) == 1) act = 1
+    }
+    else if(zi != NONE) {
+      n = zi
+      if(cb_newer(m, base, other) == 1 and cb_newer(m, base, n) == 1) act = 1
+      else if(cb_newer(m, base, other) == 1 and cb_win(yk, other, yi, n) == 1) act = 1
+      else if(cb_newer(m, base, n) == 1 and cb_ts[base + other] > m[SOFF + other]) act = 2
+    }
+    else {
+      if(cb_newer(m, base, other) == 1) act = 1
+    }
+  }
+  else {
+    # sender thinks g is unassigned
+    if(zi == k) {
+      act = 1
+    }
+    else if(zi != id and zi != NONE) {
+      if(cb_newer(m, base, zi) == 1) act = 1
+    }
+  }
+
+  if(act == 1) {
+    cb_z[g] = zk
+    cb_y[g] = yk
+  }
+  else if(act == 2) {
+    cb_z[g] = NONE
+    cb_y[g] = 0
+  }
+}
+
+# Process one chunk message from neighbor k, then update the timestamps
+function cb_receive(k, m) {
+  var c = m.c
+  var lo = c * CHUNK
+  var cnt = CHUNK
+  var base = c * NA
+  var j = 0
+  var v = 0
+  if(lo + cnt > NT) cnt = NT - lo
+
+  while(j < cnt) {
+    cb_rule(lo + j, m[ZOFF + j], m[j], k, m, base)
+    j = j + 1
+  }
+
+  j = 0
+  while(j < NA) {
+    if(j != id and j != k) {
+      v = m[SOFF + j]
+      if(v > cb_ts[base + j]) cb_ts[base + j] = v
+    }
+    j = j + 1
+  }
+  cb_ts[base + k] = tick
+}
+
+#
+# If I lost a bundle item, release it and everything added after it
+#
+function cb_release() {
+  var n = 0
+  var found = -1
+  var q = 0
+  var g = 0
+  while(n < cb_nb and found < 0) {
+    if(cb_z[cb_bundle[n]] != id) found = n
+    n = n + 1
+  }
+  if(found >= 0) {
+    q = found
+    while(q < cb_nb) {
+      g = cb_bundle[q]
+      if(cb_z[g] == id) {
+        cb_z[g] = NONE
+        cb_y[g] = 0
+      }
+      cb_pf[math.floor(g / NS) + 1] = -1
+      q = q + 1
+    }
+    cb_nb = found
+  }
+}
+
+#
+# Bundle building: next task is always in formation cb_nb + 1; choose the slot with the
+# best marginal score (REWARD - distance from the previous item) that I can still win.
+#
+function cb_build() {
+  var go = 1
+  var f = 0
+  var g0 = 0
+  var s = 0
+  var g = 0
+  var pg = 0
+  var px = 0.0
+  var py = 0.0
+  var pz = 0.0
+  var dx = 0.0
+  var dy = 0.0
+  var dz = 0.0
+  var bidv = 0
+  var best = -1
+  var bestb = -1000000
+  var ok = 0
+
+  while(go == 1 and cb_nb < NF) {
+    f = cb_nb + 1
+    g0 = (f - 1) * NS
+    if(f == 1) {
+      px = cb_stx
+      py = cb_sty
+      pz = cb_stz
+    }
+    else {
+      pg = (f - 2) * NS + cb_pf[f - 1]
+      px = cb_gx[pg]
+      py = cb_gy[pg]
+      pz = cb_gz[pg]
+    }
+    best = -1
+    bestb = -1000000
+    s = 0
+    while(s < NS) {
+      g = g0 + s
+      dx = cb_gx[g] - px
+      dy = cb_gy[g] - py
+      dz = cb_gz[g] - pz
+      bidv = math.floor((REWARD - math.sqrt(dx * dx + dy * dy + dz * dz)) * 1000.0 + 0.5)
+      ok = 0
+      if(cb_z[g] == NONE) ok = 1
+      else if(cb_win(bidv, id, cb_y[g], cb_z[g]) == 1) ok = 1
+      if(ok == 1 and bidv > bestb) {
+        best = s
+        bestb = bidv
+      }
+      s = s + 1
+    }
+    if(best < 0) {
+      go = 0
+    }
+    else {
+      g = g0 + best
+      cb_y[g] = bestb
+      cb_z[g] = id
+      cb_bundle[cb_nb] = g
+      cb_nb = cb_nb + 1
+      cb_pf[f] = best
+    }
+  }
+}
+
+# Broadcast one chunk of my table plus that chunk's timestamp vector
+function cb_send() {
+  var c = (tick + id) % NCH
+  var lo = c * CHUNK
+  var cnt = CHUNK
+  var base = c * NA
+  var msg = { .c = c }
+  var j = 0
+  if(lo + cnt > NT) cnt = NT - lo
+  while(j < cnt) {
+    msg[j] = cb_y[lo + j]
+    msg[ZOFF + j] = cb_z[lo + j]
+    j = j + 1
+  }
+  j = 0
+  while(j < NA) {
+    msg[SOFF + j] = cb_ts[base + j]
+    j = j + 1
+  }
+  neighbors.broadcast("cbba", msg)
+}
+
+# Planning step: consensus, release, rebuild, share
+function cb_plan_step() {
+  var c = 0
+  foreach(cb_inbox, function(rid, m) {
+    cb_receive(rid, m)
+  })
+  cb_inbox = {}
+  cb_release()
+  cb_build()
+  c = 0
+  while(c < NCH) {
+    cb_ts[c * NA + id] = tick
+    c = c + 1
+  }
+  cb_send()
+}
+
+# Closest slot of formation f to my position (fallback if my bundle is incomplete)
+function nearest_slot(f) {
+  var n = formation_size(f)
+  var best = 0
+  var bestd = 1000000.0
+  var d = 0.0
+  var s = 0
+  while(s < n) {
+    d = v3.dist(odom.position, formation_slot(f, s))
+    if(d < bestd) {
+      bestd = d
+      best = s
+    }
+    s = s + 1
+  }
+  return best
+}
+
+# Velocity toward goal. TODO (Phase 1 integration): return the ORCA velocity here.
+function nav_velocity(goal) {
+  return vel_toward(goal, GAIN)
+}
+
+function init() {
+  var f = 0
+  var s = 0
+  var g = 0
+  var p = {}
+  var start = {}
+  nbr_init()
+  NF = formation_count() - 1
+  NS = formation_size(1)
+  NT = NF * NS
+  NA = cfg.num_drones
+  NCH = math.floor((NT + CHUNK - 1) / CHUNK)
+
+  cb_y = {}
+  cb_z = {}
+  cb_ts = {}
+  cb_bundle = {}
+  cb_pf = {}
+  cb_gx = {}
+  cb_gy = {}
+  cb_gz = {}
+  cb_inbox = {}
+  cb_nb = 0
+
+  g = 0
+  while(g < NT) {
+    cb_y[g] = 0
+    cb_z[g] = NONE
+    g = g + 1
+  }
+  g = 0
+  while(g < NCH * NA) {
+    cb_ts[g] = 0
+    g = g + 1
+  }
+  f = 1
+  while(f <= NF) {
+    cb_pf[f] = -1
+    s = 0
+    while(s < NS) {
+      p = formation_slot(f, s)
+      g = (f - 1) * NS + s
+      cb_gx[g] = p.x
+      cb_gy[g] = p.y
+      cb_gz[g] = p.z
+      s = s + 1
+    }
+    f = f + 1
+  }
+  start = formation_slot(0, id)
+  cb_stx = start.x
+  cb_sty = start.y
+  cb_stz = start.z
+
+  neighbors.listen("cbba", function(vid, value, rid) {
+    cb_inbox[rid] = value
+  })
+}
+
+function step() {
+  var ts = 0.0
+  var f = 0
+  var s = 0
+  var goal = {}
+
+  if(time < PLAN_TIME) {
+    # planning on the pad: hover and run CBBA
+    cb_plan_step()
+    command(v3.zero())
+  }
+  else {
+    nbr_share()
+    nbr_prune(5)
+    ts = time - PLAN_TIME
+    f = show_formation_at(ts, SEGMENT_TIME)
+    s = cb_pf[f]
+    if(s < 0) {
+      # my bundle did not cover this formation (CBBA did not converge in time): fall back to greedy
+      s = nearest_slot(f)
+      cb_pf[f] = s
+    }
+    goal = formation_slot(f, s)
+    command(nav_velocity(goal))
+    debug.print(formation_name(f), " slot=", s)
+  }
+}
+
+function reset() {
+  init()
+}
+
+function destroy() {
+}

@@ -91,6 +91,8 @@ def main():
     ap.add_argument("run")
     ap.add_argument("--segment-time", type=float,
                     help="seconds per formation; each still is taken 1 s before its window ends")
+    ap.add_argument("--start-offset", type=float, default=0.0,
+                    help="seconds before the show clock starts (e.g. Phase 5 planning time on the pad)")
     ap.add_argument("--times", help="comma-separated snapshot times (s) instead of one per formation")
     ap.add_argument("--trail", type=float, default=3.0, help="seconds of trail behind each drone")
     ap.add_argument("--zoom", action="store_true", help="fit the view to the flown region")
@@ -119,7 +121,7 @@ def main():
         for f in range(1, len(names)):
             if names[f] == "land" and not args.include_land:
                 continue  # same picture as the launch pad
-            t = f * args.segment_time - 1.0
+            t = args.start_offset + f * args.segment_time - 1.0
             if t <= times[-1]:
                 shots.append((t, f"{f}  {names[f]}"))
     cols = min(args.cols, len(shots))
@@ -154,8 +156,10 @@ def main():
             draw_space(ax, lo, hi, args.elev if args.elev is not None else ELEV)
             draw_drones(ax, times, pos, k, colors, args.trail)
             title = f"t = {times[k]:5.1f} s"
-            if args.segment_time:
-                f = min(int(times[k] // args.segment_time) + 1, len(names) - 1)
+            if times[k] < args.start_offset:
+                title += "    planning on the pad"
+            elif args.segment_time:
+                f = min(int((times[k] - args.start_offset) // args.segment_time) + 1, len(names) - 1)
                 title += f"    target: {names[f]}"
             ax.set_title(title, fontsize=11, y=0.95)
 

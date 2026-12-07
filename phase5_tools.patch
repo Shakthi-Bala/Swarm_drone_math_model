@@ -1,0 +1,83 @@
+--- a/argos_env/tools/analyze.py	2026-12-04 23:57:08.403394436 +0000
++++ b/argos_env/tools/analyze.py	2026-12-04 23:57:08.404412833 +0000
+@@ -44,7 +44,7 @@
+     return (d.min(axis=1) < tol).mean(axis=1)
+ 
+ 
+-def analyze(run, tol, seg_time, plot):
++def analyze(run, tol, seg_time, plot, offset=0.0):
+     with open(os.path.join(run, "summary.json")) as fh:
+         s = json.load(fh)
+     forms = load_formations(os.path.join(run, "formations.csv"))
+@@ -66,12 +66,12 @@
+         name = forms[f][0]
+         row[f"best_{f}_{name}"] = round(float(c.max()), 3)
+         if seg_time:
+-            end = f * seg_time
++            end = offset + f * seg_time
+             k = np.searchsorted(times, end, side="right") - 1
+             row[f"end_{f}_{name}"] = round(float(c[k]), 3) if 0 <= k < len(times) else ""
+             # first time the formation was complete, counted from its window start
+-            full = np.nonzero((c >= 1.0) & (times >= (f - 1) * seg_time) & (times <= end))[0]
+-            row[f"t_full_{f}_{name}"] = round(float(times[full[0]] - (f - 1) * seg_time), 1) if len(full) else ""
++            full = np.nonzero((c >= 1.0) & (times >= offset + (f - 1) * seg_time) & (times <= end))[0]
++            row[f"t_full_{f}_{name}"] = round(float(times[full[0]] - offset - (f - 1) * seg_time), 1) if len(full) else ""
+ 
+     if plot:
+         import matplotlib
+@@ -90,7 +90,7 @@
+             ax[2].plot(times, c, label=f"{f}: {forms[f][0]}")
+         if seg_time:
+             for f in comp:
+-                ax[2].axvline(f * seg_time, color="0.8", lw=0.8)
++                ax[2].axvline(offset + f * seg_time, color="0.8", lw=0.8)
+         ax[2].set_ylabel(f"completion (tol {tol} m)"); ax[2].set_xlabel("time (s)")
+         ax[2].set_ylim(0, 1.05); ax[2].legend(ncol=4, fontsize=8)
+         fig.tight_layout(); fig.savefig(os.path.join(out, "timeline.png"), dpi=90); plt.close(fig)
+@@ -112,11 +112,13 @@
+     ap.add_argument("runs", nargs="+", help="results folders")
+     ap.add_argument("--tol", type=float, default=0.3, help="slot filled if a drone is this close (m)")
+     ap.add_argument("--segment-time", type=float, help="seconds per formation in the show schedule")
++    ap.add_argument("--start-offset", type=float, default=0.0,
++                    help="seconds before the show clock starts (e.g. Phase 5 planning time on the pad)")
+     ap.add_argument("--csv", help="also write the table to this CSV")
+     ap.add_argument("--no-plot", action="store_true")
+     args = ap.parse_args()
+ 
+-    rows = [analyze(r, args.tol, args.segment_time, not args.no_plot) for r in args.runs]
++    rows = [analyze(r, args.tol, args.segment_time, not args.no_plot, args.start_offset) for r in args.runs]
+     keys = list(dict.fromkeys(k for r in rows for k in r))
+     for r in rows:
+         print(f"== {r['run']}")
+--- a/argos_env/tools/render.py	2026-12-04 23:57:08.403490272 +0000
++++ b/argos_env/tools/render.py	2026-12-04 23:57:08.404433357 +0000
+@@ -75,6 +75,8 @@
+     ap.add_argument("run")
+     ap.add_argument("--segment-time", type=float, required=True,
+                     help="seconds per formation; each still is taken 1 s before its window ends")
++    ap.add_argument("--start-offset", type=float, default=0.0,
++                    help="seconds before the show clock starts (e.g. Phase 5 planning time on the pad)")
+     ap.add_argument("--out", help="still image path (default <run>/plots/formations.png)")
+     ap.add_argument("--cols", type=int, default=4)
+     ap.add_argument("--include-land", action="store_true", help="also show formations named 'land'")
+@@ -91,7 +93,7 @@
+     for f in range(1, len(names)):
+         if names[f] == "land" and not args.include_land:
+             continue  # same picture as the launch pad
+-        t = f * args.segment_time - 1.0
++        t = args.start_offset + f * args.segment_time - 1.0
+         if t <= times[-1]:
+             shots.append((t, f"{f}  {names[f]}"))
+     rows = int(np.ceil(len(shots) / args.cols))
+@@ -119,7 +121,10 @@
+             ax.cla()
+             draw_room(ax, room)
+             draw_drones(ax, times, pos, k, colors)
+-            f = min(int(times[k] // args.segment_time) + 1, len(names) - 1)
++            if times[k] < args.start_offset:
++                ax.set_title(f"t = {times[k]:5.1f} s    planning on the pad", fontsize=11, y=0.95)
++                return
++            f = min(int((times[k] - args.start_offset) // args.segment_time) + 1, len(names) - 1)
+             ax.set_title(f"t = {times[k]:5.1f} s    target: {names[f]}", fontsize=11, y=0.95)
+ 
+         anim = animation.FuncAnimation(fig, frame, frames=ks)

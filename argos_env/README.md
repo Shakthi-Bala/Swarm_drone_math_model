@@ -1,6 +1,6 @@
 # Indoor drone-show environment (ARGoS + Buzz)
 
-This is a simulation environment for the course project: 50 drones in a 20 × 20 × 8 m room flying through a sequence of formations. Every drone runs the same Buzz script. It knows only its own position and velocity, the show file, and what nearby drones send it over the radio. There is no central controller. Phase 1 (safe navigation with ORCA) is implemented in `buzz/phases/phase1_orca.bzz`; its method and results are in [docs/phase1/](docs/phase1/README.md). Phases 2–5 are yours to write as Buzz scripts.
+This is a simulation environment for the course project: 50 drones in a 20 × 20 × 8 m room flying through a sequence of formations. Every drone runs the same Buzz script. It knows only its own position and velocity, the show file, and what nearby drones send it over the radio. There is no central controller. All five phases are implemented as Buzz scripts; the [main README](../README.md) explains each one with its math, animations and a side-by-side comparison.
 
 ![The 50-drone show flying through its formations](docs/show.gif)
 
@@ -239,6 +239,7 @@ argos_env/
   formations/              show files and test scenarios (+ preview PNG)
   experiments/             phase1.sh (sweeps) and phase1_report.py (figures, tables)
   docs/                    README images; docs/phase1/ holds the Phase 1 write-up
-  tools/                   gen_formations.py, gen_scenario.py, run.py, analyze.py, render.py
+  tools/                   gen_formations.py, gen_scenario.py, run.py, analyze.py, render.py,
+                           optimal.py (shortest possible distance, centralized)
   results/                 run outputs (not tracked by Git)
 ```

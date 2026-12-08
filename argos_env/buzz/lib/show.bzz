@@ -88,6 +88,11 @@ function nbr_update(max_age) {
   nbr_heard = heard
 }
 
+# Older name for nbr_update, kept for scripts written before it (Phases 2 and 5)
+function nbr_prune(max_age) {
+  nbr_update(max_age)
+}
+
 #
 # Show schedule on the shared clock: formation f (f >= 1) is the target from
 # (f - 1) * seg_time to f * seg_time seconds. Returns the last formation after

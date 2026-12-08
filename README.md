@@ -160,9 +160,9 @@ assuming every drone reaches the slot it picked. This is well below 1 whenever s
 **Assignment:** a distributed auction [3] at the start of each formation. Each drone values slot $j$ at $a_{ij} = R_0 - d_{ij}$ with $R_0 = 100$ m, and slots have prices $p_j$ that only go up, learned from neighbors' broadcast bids. A drone without a slot bids for its best one:
 
 $$
-j^* = \arg\max_j \,(a_{ij} - p_j), \qquad
-w^* = \max_{j \ne j^*} \,(a_{ij} - p_j), \qquad
-p_{j^*} \leftarrow p_{j^*} + \big(a_{ij^*} - p_{j^*} - w^*\big) + \varepsilon .
+j^{\ast} = \arg\max_j \,(a_{ij} - p_j), \qquad
+w^{\ast} = \max_{j \ne j^{\ast}} \,(a_{ij} - p_j), \qquad
+p_{j^{\ast}} \leftarrow p_{j^{\ast}} + \big(a_{ij^{\ast}} - p_{j^{\ast}} - w^{\ast}\big) + \varepsilon .
 $$
 
 The highest bid wins a slot, and an outbid drone bids again. In the classic auction, where every bidder sees every price, the result is within $N\varepsilon$ of the best total value $\sum_i a_{i\sigma(i)}$, which is the same as the shortest total distance. Here drones hear only radio neighbors, so that bound is a target rather than a guarantee.
@@ -187,7 +187,7 @@ The highest bid wins a slot, and an outbid drone bids again. In the classic auct
 **Bundle construction.** Each drone repeatedly adds the task with the best marginal score that beats the current winning bid $y_g$:
 
 $$
-g^* = \arg\max_{g} \; c_{ig}\cdot \mathbb{1}\left[\, c_{ig} > y_g \,\right].
+g^{\ast} = \arg\max_{g} \; c_{ig}\cdot \mathbf{1}\left[\, c_{ig} > y_g \,\right].
 $$
 
 **Consensus.** Drones exchange winning bids $y$, winners $z$ and timestamps $s$ with radio neighbors, and update each task with CBBA's rule table: *update*, *reset* or *leave*, decided by bids and by who has newer information. A drone outbid on the task at position $n$ of its bundle releases that task **and every task after it**, because their scores depended on it.
@@ -205,7 +205,7 @@ $$
 With centralized preplanning, the shortest total distance has an exact answer. After every transition the drones occupy exactly the slots of the new formation, whoever went where. So the transitions don't affect each other, and the minimum is a sum of independent assignment problems:
 
 $$
-D^{*} = \sum_{k=1}^{K} \; \min_{\pi_k} \sum_{j=1}^{N} \big\lVert s^{k-1}_j - s^{k}_{\pi_k(j)} \big\rVert ,
+D^{\ast} = \sum_{k=1}^{K} \; \min_{\pi_k} \sum_{j=1}^{N} \big\lVert s^{k-1}_j - s^{k}_{\pi_k(j)} \big\rVert ,
 $$
 
 where $\pi_k$ ranges over all bijections between the slots of formations $k-1$ and $k$. Each term is solved exactly by the Hungarian method [4] in $O(N^3)$. For the default show this gives **29.9 m per drone**, against 54.0 m for the preassigned order (`tools/optimal.py formations/show50.csv` prints each transition).

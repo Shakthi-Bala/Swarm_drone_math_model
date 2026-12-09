@@ -76,8 +76,10 @@ def load_run(run):
 def ramp(name, u):
     """LED color (linear RGB) for position u in [0, 1] along a formation's slots."""
     hsv = lambda h, s=1.0, v=1.0: colorsys.hsv_to_rgb(h % 1.0, s, v)
-    if name in ("ring", "helix"):
-        c = hsv(u)
+    if name == "ring":
+        c = hsv(u)  # closed loop: the hue wraps with it
+    elif name == "helix":
+        c = hsv(0.8 * u)  # red at the bottom -> violet at the top
     elif name == "sphere":
         c = hsv(0.50 + 0.17 * u)  # cyan -> blue
     elif name == "heart":
@@ -205,7 +207,7 @@ def drone_template():
     """Quadcopter parts (meshes at the drone origin), sized to the sim's 0.35 m body radius."""
     carbon = mat_principled("carbon", (0.02, 0.02, 0.025), rough=0.35, metal=0.3)
     shell = mat_principled("shell", (0.75, 0.77, 0.8), rough=0.3, metal=0.3)
-    disc = mat_principled("prop_disc", (0.15, 0.15, 0.17), rough=0.5, alpha=0.28)
+    disc = mat_principled("prop_disc", (0.05, 0.05, 0.06), rough=0.5, alpha=0.18)
     parts = []
     parts.append(mesh_obj("body", bpy.ops.mesh.primitive_cube_add, shell, size=1.0))
     parts[-1].scale = (0.11, 0.11, 0.035)
@@ -272,6 +274,7 @@ def stage(room):
     key.data.size = 2 * hx
     key.data.energy = 3000
     key.data.color = (0.75, 0.82, 1.0)
+    key.visible_glossy = False  # no hot spot reflected in the glossy floor
 
 
 def compositor(sc):
@@ -363,7 +366,7 @@ def main():
     # LED keys: dim white while CBBA negotiates on the pad, lights up at take-off,
     # then fades to each formation's color once it becomes the target
     pad = cols[0][0]
-    led_keys = [(a.start, 0.35 * pad), (a.start_offset - 0.5, 0.35 * pad), (a.start_offset + 0.8, pad)]
+    led_keys = [(a.start, 0.6 * pad), (a.start_offset - 0.5, 0.6 * pad), (a.start_offset + 0.8, pad)]
     for f in range(1, len(forms)):
         t0 = a.start_offset + (f - 1) * a.segment_time
         led_keys += [(t0 + 1.0, None), (t0 + 1.0 + a.fade, f)]  # after the take-off key at +0.8
@@ -398,7 +401,7 @@ def main():
     cam.data.lens = 35
     cam.data.clip_end = 300
     target = Vector((0, 0, 3.2 * room[2] / 8))
-    dist, elev = 1.0 * max(room[0], room[1]), math.radians(38)  # flat shapes (ring, heart) need height
+    dist, elev = 1.15 * max(room[0], room[1]), math.radians(38)  # flat shapes (ring, heart) need height
     radius, height = dist * math.cos(elev), target.z + dist * math.sin(elev)
     cam_frames = np.arange(1, n_frames + 1, 5)
     cam.animation_data_create()

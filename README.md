@@ -200,6 +200,12 @@ $$
 
 → [argos_env/PHASE5.md](argos_env/PHASE5.md)
 
+**Scaling.** The same controller, run with more drones (formations and room scaled linearly, radio budget scaled to fit the growing task table). CBBA still reaches consensus on the pad and flies the full show; collision avoidance is ORCA at `nav_velocity`.
+
+| 100 drones | 150 drones |
+|---|---|
+| ![Phase 5 scaled to 100 drones](argos_env/docs/phase5/phase5_N100.gif) | ![Phase 5 scaled to 150 drones](argos_env/docs/phase5/phase5_N150.gif) |
+
 ## Challenge: the optimal assignment
 
 With centralized preplanning, the shortest total distance has an exact answer. After every transition the drones occupy exactly the slots of the new formation, whoever went where. So the transitions don't affect each other, and the minimum is a sum of independent assignment problems:

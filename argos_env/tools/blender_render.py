@@ -93,6 +93,17 @@ def ramp(name, u):
     return np.array(c)
 
 
+def slot_param(name, P):
+    """Position of each slot along the formation's color ramp, in [0, 1], from its geometry
+    (slot order in the show file doesn't follow the shape)."""
+    c = P - P.mean(axis=0)
+    if name in ("ring", "heart", "box"):
+        u = (np.arctan2(c[:, 1], c[:, 0]) + math.pi) / (2 * math.pi)  # around the shape
+        return u
+    v = c[:, 2] if name in ("sphere", "helix") else c[:, 0]  # bottom->top, or left->right
+    return (v - v.min()) / max(np.ptp(v), 1e-9)
+
+
 def led_colors(names, forms, plan, times, pos, a):
     """colors[f][i]: LED color of drone i while formation f is the target (f = 0: on the pad)."""
     n = pos.shape[1]
@@ -104,7 +115,8 @@ def led_colors(names, forms, plan, times, pos, a):
         else:
             k = int(np.argmin(np.abs(times - (a.start_offset + f * a.segment_time - 0.5))))
             slot = np.argmin(np.linalg.norm(pos[k][:, None] - forms[f][None], axis=2), axis=1)
-        out.append(np.array([ramp(names[f], s / max(S - 1, 1)) for s in slot]))
+        u = slot_param(names[f], forms[f])
+        out.append(np.array([ramp(names[f], u[s]) for s in slot]))
     return out
 
 
@@ -192,7 +204,7 @@ def mesh_obj(name, op, mat, **kw):
 def drone_template():
     """Quadcopter parts (meshes at the drone origin), sized to the sim's 0.35 m body radius."""
     carbon = mat_principled("carbon", (0.02, 0.02, 0.025), rough=0.35, metal=0.3)
-    shell = mat_principled("shell", (0.55, 0.57, 0.6), rough=0.3, metal=0.6)
+    shell = mat_principled("shell", (0.75, 0.77, 0.8), rough=0.3, metal=0.3)
     disc = mat_principled("prop_disc", (0.15, 0.15, 0.17), rough=0.5, alpha=0.28)
     parts = []
     parts.append(mesh_obj("body", bpy.ops.mesh.primitive_cube_add, shell, size=1.0))
@@ -233,11 +245,11 @@ def drone_template():
     return frame, led
 
 
-def line_box(lo, hi, mat, r=0.015):
+def line_box(lo, hi, mat, r=0.015, top=True):
     c = [Vector((x, y, z)) for z in (lo[2], hi[2]) for y in (lo[1], hi[1]) for x in (lo[0], hi[0])]
     for a in range(8):
         for b in range(a + 1, 8):
-            if sum(c[a][i] != c[b][i] for i in range(3)) == 1:
+            if sum(c[a][i] != c[b][i] for i in range(3)) == 1 and (top or min(c[a][2], c[b][2]) == lo[2]):
                 d = c[b] - c[a]
                 mesh_obj("edge", bpy.ops.mesh.primitive_cylinder_add, mat, radius=r, depth=d.length,
                          vertices=8, location=(c[a] + c[b]) / 2,
@@ -253,12 +265,12 @@ def stage(room):
         mesh_obj("gx", bpy.ops.mesh.primitive_cube_add, grid, size=1, location=(v, 0, 0.001)).scale = (0.012, 2 * hy, 0.001)
     for v in np.arange(-hy, hy + 1e-6, 2.0):
         mesh_obj("gy", bpy.ops.mesh.primitive_cube_add, grid, size=1, location=(0, v, 0.001)).scale = (2 * hx, 0.012, 0.001)
-    line_box((-hx, -hy, 0), (hx, hy, hz), mat_emit("room", (0.35, 0.5, 0.85), 0.8))
+    line_box((-hx, -hy, 0), (hx, hy, hz), mat_emit("room", (0.35, 0.5, 0.85), 0.5), top=False)
     # soft key light from above so the airframes read against the dark
     bpy.ops.object.light_add(type="AREA", location=(0, 0, hz + 6))
     key = bpy.context.active_object
     key.data.size = 2 * hx
-    key.data.energy = 900
+    key.data.energy = 3000
     key.data.color = (0.75, 0.82, 1.0)
 
 
@@ -350,7 +362,8 @@ def main():
     fr = to_frame(times[keep])
     # LED keys: dim white while CBBA negotiates on the pad, lights up at take-off,
     # then fades to each formation's color once it becomes the target
-    led_keys = [(a.start, 0.18 * cols[0]), (a.start_offset - 0.5, 0.18 * cols[0]), (a.start_offset + 0.8, cols[0])]
+    pad = cols[0][0]
+    led_keys = [(a.start, 0.35 * pad), (a.start_offset - 0.5, 0.35 * pad), (a.start_offset + 0.8, pad)]
     for f in range(1, len(forms)):
         t0 = a.start_offset + (f - 1) * a.segment_time
         led_keys += [(t0 + 1.0, None), (t0 + 1.0 + a.fade, f)]  # after the take-off key at +0.8
@@ -382,10 +395,11 @@ def main():
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
     sc.collection.objects.link(cam)
     sc.camera = cam
-    cam.data.lens = 30
+    cam.data.lens = 35
     cam.data.clip_end = 300
-    target = Vector((0, 0, room[2] * 0.4))
-    radius, height = 1.15 * max(room[0], room[1]), 0.85 * room[2] + 2
+    target = Vector((0, 0, 3.2 * room[2] / 8))
+    dist, elev = 1.0 * max(room[0], room[1]), math.radians(38)  # flat shapes (ring, heart) need height
+    radius, height = dist * math.cos(elev), target.z + dist * math.sin(elev)
     cam_frames = np.arange(1, n_frames + 1, 5)
     cam.animation_data_create()
     locs, quats = [], []

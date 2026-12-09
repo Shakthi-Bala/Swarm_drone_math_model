@@ -33,10 +33,22 @@ fi
 OUT=results/$RUN/blender
 mkdir -p "$OUT"
 START=$(date +%s)
-[[ -n ${ENCODE_ONLY:-} ]] || $BLENDER -b --factory-startup -P tools/blender_render.py -- --run "results/$RUN" --out "$OUT" ${FRAMES:+--frames $FRAMES} ${ARGS:-} 2>&1 \
-  | grep -vE "^Fra:|Synchronizing|Updating|Loading render kernels|Saved:|Time:|Remaining" || true
+if [[ -z ${ENCODE_ONLY:-} ]]; then
+  set +o pipefail
+  $BLENDER -b --factory-startup -P tools/blender_render.py -- --run "results/$RUN" --out "$OUT" ${FRAMES:+--frames $FRAMES} ${ARGS:-} 2>&1 \
+    | grep -vE "^Fra:|Synchronizing|Updating|Loading render kernels|Saved:|Time:|Remaining"
+  rc=${PIPESTATUS[0]}; set -o pipefail
+  (( rc == 0 )) || { echo "[render] blender exited with $rc"; exit "$rc"; }
+fi
+# every frame the range (or the whole video) needs must exist, so a crash can't reach the encode
+missing() { local n=0 f; for ((f=$1; f<=$2; f++)); do [[ -f $(printf "$OUT/frame_%04d.png" $f) ]] || ((++n)); done; echo $n; }
 [[ ${ARGS:-} == *--preview* ]] && { ls "$OUT"/preview_*.png; exit 0; }
+if [[ -n ${FRAMES:-} ]]; then
+  m=$(missing ${FRAMES%-*} ${FRAMES#*-}); (( m == 0 )) || { echo "[render] $m frames missing in $FRAMES"; exit 1; }
+fi
 [[ -n ${FRAMES:-} ]] && { echo "[render] frames $FRAMES done in $(( ($(date +%s) - START) / 60 )) min"; exit 0; }
+TOTAL=$($PY -c "import json;print(json.load(open('$OUT/captions.json'))['frames'])")
+m=$(missing 1 "$TOTAL"); (( m == 0 )) || { echo "[render] $m of $TOTAL frames missing, not encoding"; exit 1; }
 N=$(ls "$OUT"/frame_*.png | wc -l)
 echo "[render] $N frames in $(( ($(date +%s) - START) / 60 )) min"
 

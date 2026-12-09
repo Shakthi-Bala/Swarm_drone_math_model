@@ -5,7 +5,8 @@
 #   ARGS="--preview --samples 32" sbatch slurm/blender_render.sbatch      # one still per formation
 #   FONT=/path/DejaVuSans-Bold.ttf BLENDER_XLIBS=/path/xlibs sbatch ...   # headless GPU nodes
 #   FRAMES=1-450 sbatch ...; ENCODE_ONLY=1 sbatch --dependency=afterok:<ids> ...  # split over GPUs
-#   RUN=emu_p5_n100 FORMATIONS=formations/show100.csv sbatch ...           # another show file
+#   RUN=emu_p5_n100 FORMATIONS=formations/show100.csv ARGS="--room 44,44,20" \
+#     EMU_ARGS="--room 44,44,20 --chunk 100 --max-speed 2 --max-accel 4" sbatch ...   # 100 drones
 #SBATCH -J swarm_blender
 #SBATCH -p short
 #SBATCH -N 1
@@ -28,7 +29,7 @@ FONT=${FONT:-$(fc-match -f '%{file}' 'DejaVu Sans:bold' 2>/dev/null || true)}  #
 
 if [[ ! -f results/$RUN/trajectory.csv ]]; then
   echo "[sim] results/$RUN missing -> emulator"
-  $PY emulator/emu_phase5.py --name "$RUN" --formations "$FORMATIONS"
+  $PY emulator/emu_phase5.py --name "$RUN" --formations "$FORMATIONS" ${EMU_ARGS:-}
 fi
 OUT=results/$RUN/blender
 mkdir -p "$OUT"

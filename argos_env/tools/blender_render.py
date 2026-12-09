@@ -26,6 +26,7 @@ import numpy as np
 from mathutils import Vector
 
 G = 9.81
+LIFT = 0.12  # sim positions are the body center; the LED hangs below it, so lift it off the floor
 
 
 def args():
@@ -395,8 +396,8 @@ def shot_list(a, names, forms, times, pos, room, end):
 
     Ps, T = a.start_offset, a.segment_time
     shots = [(a.start, Ps, "pad dolly",
-              path(V(-9, -8, 0.9) * [sx, sx, sz], V(-3, -7.5, 0.7) * [sx, sx, sz],
-                   V(0, -2, 0.3) * [sx, sx, 1], V(1, -1, 0.5) * [sx, sx, 1], 28, fstop=4.0))]
+              path(V(-7, -5.5, 0.7) * [sx, sx, sz], V(-1, -5.2, 0.6) * [sx, sx, sz],
+                   V(-3, -1.5, 0.2) * [sx, sx, 1], V(2, -1.5, 0.3) * [sx, sx, 1], 32, fstop=4.0))]
     for f in range(1, len(names)):
         t0, tm, t1 = Ps + (f - 1) * T, Ps + (f - 1) * T + 0.44 * T, Ps + f * T
         if t0 >= end:
@@ -410,8 +411,8 @@ def shot_list(a, names, forms, times, pos, room, end):
             A = follow(t0, tm)
             B = orbit(13 * sx, 6 * sz, 200, 250, 40)
         elif n == "heart":
-            A = path(L(-8, -17, 5), L(8, -17, 5), L(-3, 0, 4), L(3, 0, 4), 30)               # tracking shot
-            B = path(L(0, -6, 28), L(2, -5, 27), L(0, 0.5, 4), L(0, 0.5, 4), 30)             # top-down
+            A = path(L(-8, -16, 10), L(8, -16, 10), L(-3, 0, 4), L(3, 0, 4), 30)               # tracking shot
+            B = path(L(0, -5, 22), L(1.5, -4.5, 21.5), L(0, 0.5, 4), L(0, 0.5, 4), 21)             # top-down
         elif n == "helix":
             def A(t, u, r=1.2 * sx):                                                         # inside, looking up
                 ang = np.radians(-90 + 80 * u)
@@ -419,8 +420,8 @@ def shot_list(a, names, forms, times, pos, room, end):
                 return Lc, np.tile(V(0.3, 0.3, 7.5 * sz), (len(u), 1)), np.full(len(u), 16.0), 11.0
             B = orbit(11 * sx, 4 * sz, 300, 360, 35)
         elif n == "box":
-            A = follow(t0, tm)
-            B = path(L(-13.4, -13.4, 10), L(-9.2, -9.2, 7), C, C, 35)                        # dolly in
+            A = follow(t0, tm, back=4.5, up=2.5, lens=32)
+            B = path(L(-15, -7, 10), L(-10.5, -5, 7), C, C, 35)                               # dolly in                        # dolly in
         elif n == "wall":
             A = path(L(12, -9, 1), L(10, -11, 4), C, C, 28)                                  # rising diagonal
             B = path(L(0, -21, 4), L(0, -15, 4), C, C, 32)                                   # frontal push-in
@@ -488,7 +489,7 @@ def main():
             if src is led_mesh:
                 led = ob
         d.animation_data_create()
-        bake(d, "location", fr, pos[keep, i])
+        bake(d, "location", fr, pos[keep, i] + [0, 0, LIFT])
         bake(d, "rotation_euler", fr, np.stack([roll[keep, i], pitch[keep, i], np.zeros(keep.sum())], 1))
         led.animation_data_create()
         lf, lc, prev = [], [], None

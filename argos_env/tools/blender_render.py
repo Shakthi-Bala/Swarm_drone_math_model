@@ -412,7 +412,7 @@ def shot_list(a, names, forms, times, pos, room, end):
             B = orbit(13 * sx, 6 * sz, 200, 250, 40)
         elif n == "heart":
             A = path(L(-8, -16, 10), L(8, -16, 10), L(-3, 0, 4), L(3, 0, 4), 30)               # tracking shot
-            B = path(L(0, -5, 22), L(1.5, -4.5, 21.5), L(0, 0.5, 4), L(0, 0.5, 4), 21)             # top-down
+            B = path(L(0, -4, 18), L(1.5, -3.5, 17.5), L(0, 0.5, 4), L(0, 0.5, 4), 17)             # top-down
         elif n == "helix":
             def A(t, u, r=1.2 * sx):                                                         # inside, looking up
                 ang = np.radians(-90 + 80 * u)

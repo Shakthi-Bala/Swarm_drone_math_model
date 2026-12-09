@@ -1,0 +1,57 @@
+#!/bin/bash
+# Blender (Cycles, GPU) video of a Phase 5 CBBA run: PNG frames -> mp4 with captions + README gif.
+# Makes the run first with the Python emulator if results/$RUN has no trajectory.csv.
+#   cd argos_env && sbatch slurm/blender_render.sbatch                    # 50 drones, full video
+#   ARGS="--preview --samples 32" sbatch slurm/blender_render.sbatch      # one still per formation
+#   RUN=emu_p5_n100 FORMATIONS=formations/show100.csv sbatch ...           # another show file
+#SBATCH -J swarm_blender
+#SBATCH -p short
+#SBATCH -N 1
+#SBATCH -n 1
+#SBATCH -c 8
+#SBATCH --gres=gpu:1
+#SBATCH --mem=32G
+#SBATCH -t 06:00:00
+#SBATCH -o logs/%x_%j.out
+set -euo pipefail
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/..}"
+RUN=${RUN:-emu_p5_cbba}
+FORMATIONS=${FORMATIONS:-formations/show50.csv}
+PY=${PY:-$HOME/miniconda3/envs/cv/bin/python}
+BLENDER=${BLENDER:-$HOME/blender-5.1.2-linux-x64/blender}
+FF=${FF:-$HOME/miniconda3/envs/cv/bin/ffmpeg}
+FONT=${FONT:-/scratch/$USER/envs/fonts/DejaVuSans-Bold.ttf}   # GPU nodes have no system fonts
+# GPU nodes lack a few X client libs that Blender links against
+export LD_LIBRARY_PATH=/scratch/$USER/envs/blender_xlibs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+
+if [[ ! -f results/$RUN/trajectory.csv ]]; then
+  echo "[sim] results/$RUN missing -> emulator"
+  $PY emulator/emu_phase5.py --name "$RUN" --formations "$FORMATIONS"
+fi
+OUT=results/$RUN/blender
+mkdir -p "$OUT"
+START=$(date +%s)
+$BLENDER -b --factory-startup -P tools/blender_render.py -- --run "results/$RUN" --out "$OUT" ${ARGS:-} 2>&1 \
+  | grep -vE "^Fra:|Synchronizing|Updating|Loading render kernels|Saved:|Time:|Remaining" || true
+[[ ${ARGS:-} == *--preview* ]] && { ls "$OUT"/preview_*.png; exit 0; }
+N=$(ls "$OUT"/frame_*.png | wc -l)
+echo "[render] $N frames in $(( ($(date +%s) - START) / 60 )) min"
+
+# caption per phase (bottom left) + fixed title (top left)
+VF=$($PY - "$OUT/captions.json" "$FONT" <<'EOF'
+import json, sys
+c = json.load(open(sys.argv[1])); font = sys.argv[2]
+style = f"fontfile={font}:fontcolor=white:box=1:boxcolor=0x0b1530aa:boxborderw=14"
+f = [f"drawtext={style}:text='Decentralized CBBA  -  {c['drones']} drones  -  {c['speed']:g}x':x=w*0.03:y=h*0.05:fontsize=h*0.032"]
+for s in c["captions"]:
+    f.append(f"drawtext={style}:text='{s['text']}':x=w*0.03:y=h*0.88:fontsize=h*0.042"
+             f":enable='between(t\\,{s['t0']:.2f}\\,{s['t1']:.2f})'")
+print(",".join(f))
+EOF
+)
+FPS=$($PY -c "import json;print(json.load(open('$OUT/captions.json'))['fps'])")
+$FF -loglevel error -y -framerate "$FPS" -i "$OUT/frame_%04d.png" -vf "$VF" \
+  -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p "$OUT/$RUN.mp4"
+$FF -loglevel error -y -i "$OUT/$RUN.mp4" -vf "fps=12,scale=640:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse" \
+  "$OUT/$RUN.gif"
+ls -la "$OUT"/*.mp4 "$OUT"/*.gif

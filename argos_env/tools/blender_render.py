@@ -1,0 +1,434 @@
+"""Blender (Cycles) render of a swarm run: quadcopters with show LEDs flying the logged trajectory.
+
+Runs inside Blender, reads the same run folder as tools/render.py (trajectory.csv, formations.csv,
+and plan.csv when the run is CBBA). Writes PNG frames plus captions.json (video-time spans of the
+planning phase and each formation) for the ffmpeg step in slurm/blender_render.sbatch.
+
+  blender -b --factory-startup -P tools/blender_render.py -- \
+      --run results/emu_p5_cbba --out results/emu_p5_cbba/blender --start-offset 45
+  ... -- --preview     # one still per formation, for look-dev
+
+Video time: sim seconds [--start, --end] played at --speed x real time and --fps.
+LED colors: each formation has a color ramp over its slot index; a drone takes the color of the slot
+it was assigned (plan.csv), fading over --fade s once the formation becomes the target. Without
+plan.csv the slot is the nearest one at the end of the formation's window.
+"""
+import argparse
+import colorsys
+import csv
+import json
+import math
+import os
+import sys
+
+import bpy
+import numpy as np
+from mathutils import Vector
+
+G = 9.81
+
+
+def args():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--start-offset", type=float, default=45.0, help="planning time before the show clock")
+    ap.add_argument("--segment-time", type=float, default=25.0)
+    ap.add_argument("--start", type=float, default=38.0, help="first sim second in the video")
+    ap.add_argument("--end", type=float, help="last sim second (default: end of the log)")
+    ap.add_argument("--speed", type=float, default=4.0, help="sim seconds per video second")
+    ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--fade", type=float, default=3.0, help="LED color fade per formation (sim s)")
+    ap.add_argument("--room", default="20,20,8")
+    ap.add_argument("--res", default="1920x1080")
+    ap.add_argument("--samples", type=int, default=64)
+    ap.add_argument("--exposure", type=float, default=0.0)
+    ap.add_argument("--preview", action="store_true", help="one still per formation instead of the video")
+    ap.add_argument("--skip-existing", action="store_true")
+    ap.add_argument("--cpu", action="store_true")
+    return ap.parse_args(argv)
+
+
+# ------------------------------------------------------------------ data
+def load_run(run):
+    raw = np.loadtxt(os.path.join(run, "trajectory.csv"), delimiter=",", skiprows=1)
+    n = int(raw[:, 2].max()) + 1
+    times = raw[::n, 1]
+    pos = raw[:, 3:6].reshape(len(times), n, 3)
+    vel = raw[:, 6:9].reshape(len(times), n, 3)
+    names, slots = {}, {}
+    with open(os.path.join(run, "formations.csv")) as fh:
+        for r in csv.DictReader(fh):
+            f = int(r["formation"])
+            names[f] = r["name"]
+            slots.setdefault(f, {})[int(r["slot"])] = (float(r["x"]), float(r["y"]), float(r["z"]))
+    forms = [np.array([slots[f][s] for s in sorted(slots[f])]) for f in sorted(slots)]
+    plan = None
+    p = os.path.join(run, "plan.csv")
+    if os.path.exists(p):
+        rows = np.loadtxt(p, delimiter=",", skiprows=1, dtype=int).reshape(-1, len(forms))
+        plan = np.full((n, len(forms)), -1, int)
+        plan[rows[:, 0], 1:] = rows[:, 1:]
+    return times, pos, vel, [names[f] for f in sorted(names)], forms, plan
+
+
+def ramp(name, u):
+    """LED color (linear RGB) for position u in [0, 1] along a formation's slots."""
+    hsv = lambda h, s=1.0, v=1.0: colorsys.hsv_to_rgb(h % 1.0, s, v)
+    if name in ("ring", "helix"):
+        c = hsv(u)
+    elif name == "sphere":
+        c = hsv(0.50 + 0.17 * u)  # cyan -> blue
+    elif name == "heart":
+        c = hsv(0.97 + 0.04 * u, 0.85)  # red -> pink
+    elif name == "box":
+        c = hsv(0.07 + 0.06 * u, 0.9)  # amber -> gold
+    elif name == "wall":
+        c = hsv(0.75 + 0.15 * u)  # violet -> magenta
+    elif name == "wave":
+        c = hsv(0.33 + 0.30 * u)  # green -> blue
+    else:  # launch, land
+        c = (1.0, 0.92, 0.8)
+    return np.array(c)
+
+
+def led_colors(names, forms, plan, times, pos, a):
+    """colors[f][i]: LED color of drone i while formation f is the target (f = 0: on the pad)."""
+    n = pos.shape[1]
+    out = [np.tile(ramp("launch", 0), (n, 1))]
+    for f in range(1, len(forms)):
+        S = len(forms[f])
+        if plan is not None and (plan[:, f] >= 0).all():
+            slot = plan[:, f]
+        else:
+            k = int(np.argmin(np.abs(times - (a.start_offset + f * a.segment_time - 0.5))))
+            slot = np.argmin(np.linalg.norm(pos[k][:, None] - forms[f][None], axis=2), axis=1)
+        out.append(np.array([ramp(names[f], s / max(S - 1, 1)) for s in slot]))
+    return out
+
+
+# ------------------------------------------------------------------ keyframing (Blender 4.4+ slotted actions)
+def fcurves(ob):
+    act = ob.animation_data.action
+    if getattr(act, "layers", None):
+        from bpy_extras import anim_utils
+        return anim_utils.action_get_channelbag_for_slot(act, ob.animation_data.action_slot).fcurves
+    return act.fcurves
+
+
+def bake(ob, path, frames, values, interp="BEZIER"):
+    """Keyframe ob.<path> (all components) at frames with values (len(frames) x dim), in bulk."""
+    values = np.asarray(values, float).reshape(len(frames), -1)
+    for c in range(values.shape[1]):
+        ob.keyframe_insert(path, index=c, frame=float(frames[0]))
+    for fc in fcurves(ob):
+        if fc.data_path != path:
+            continue
+        fc.keyframe_points.clear()
+        fc.keyframe_points.add(len(frames))
+        co = np.empty(2 * len(frames))
+        co[0::2], co[1::2] = frames, values[:, fc.array_index]
+        fc.keyframe_points.foreach_set("co", co)
+        fc.keyframe_points.foreach_set("interpolation",
+                                       [bpy.types.Keyframe.bl_rna.properties["interpolation"]
+                                        .enum_items[interp].value] * len(frames))
+        for kp in fc.keyframe_points:
+            kp.handle_left_type = kp.handle_right_type = "AUTO_CLAMPED"
+        fc.update()
+
+
+# ------------------------------------------------------------------ materials
+def mat_principled(name, color, rough=0.4, metal=0.0, alpha=1.0):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = m.node_tree.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (*color, 1)
+    b.inputs["Roughness"].default_value = rough
+    b.inputs["Metallic"].default_value = metal
+    b.inputs["Alpha"].default_value = alpha
+    return m
+
+
+def mat_led(strength):
+    """Emission colored by the object's color (keyframed per drone)."""
+    m = bpy.data.materials.new("led")
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    info = nt.nodes.new("ShaderNodeObjectInfo")
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.inputs["Strength"].default_value = strength
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(info.outputs["Color"], em.inputs["Color"])
+    nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+    return m
+
+
+def mat_emit(name, color, strength):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.inputs["Color"].default_value = (*color, 1)
+    em.inputs["Strength"].default_value = strength
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+    return m
+
+
+# ------------------------------------------------------------------ geometry
+def mesh_obj(name, op, mat, **kw):
+    op(**kw)
+    ob = bpy.context.active_object
+    ob.name = name
+    ob.data.materials.append(mat)
+    for p in ob.data.polygons:
+        p.use_smooth = True
+    return ob
+
+
+def drone_template():
+    """Quadcopter parts (meshes at the drone origin), sized to the sim's 0.35 m body radius."""
+    carbon = mat_principled("carbon", (0.02, 0.02, 0.025), rough=0.35, metal=0.3)
+    shell = mat_principled("shell", (0.55, 0.57, 0.6), rough=0.3, metal=0.6)
+    disc = mat_principled("prop_disc", (0.15, 0.15, 0.17), rough=0.5, alpha=0.28)
+    parts = []
+    parts.append(mesh_obj("body", bpy.ops.mesh.primitive_cube_add, shell, size=1.0))
+    parts[-1].scale = (0.11, 0.11, 0.035)
+    parts.append(mesh_obj("top", bpy.ops.mesh.primitive_uv_sphere_add, carbon, radius=0.07,
+                          segments=16, ring_count=8, location=(0, 0, 0.03)))
+    parts[-1].scale = (1, 1, 0.45)
+    arm_r = 0.21
+    for k in range(4):
+        ang = math.pi / 4 + k * math.pi / 2
+        cx, cy = math.cos(ang), math.sin(ang)
+        arm = mesh_obj(f"arm{k}", bpy.ops.mesh.primitive_cylinder_add, carbon, radius=0.012, depth=arm_r,
+                       vertices=10, location=(cx * arm_r / 2, cy * arm_r / 2, 0),
+                       rotation=(0, math.pi / 2, ang))
+        motor = mesh_obj(f"motor{k}", bpy.ops.mesh.primitive_cylinder_add, carbon, radius=0.022, depth=0.04,
+                         vertices=12, location=(cx * arm_r, cy * arm_r, 0.01))
+        prop = mesh_obj(f"prop{k}", bpy.ops.mesh.primitive_cylinder_add, disc, radius=0.12, depth=0.003,
+                        vertices=32, location=(cx * arm_r, cy * arm_r, 0.035))
+        parts += [arm, motor, prop]
+    for p in parts:
+        bpy.ops.object.select_all(action="DESELECT")
+        p.select_set(True)
+        bpy.context.view_layer.objects.active = p
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    bpy.ops.object.select_all(action="DESELECT")
+    for p in parts:
+        p.select_set(True)
+    bpy.context.view_layer.objects.active = parts[0]
+    bpy.ops.object.join()
+    frame = bpy.context.active_object
+    frame.name = "drone_frame"
+    led = mesh_obj("led", bpy.ops.mesh.primitive_uv_sphere_add, mat_led(30.0), radius=0.055,
+                   segments=16, ring_count=8, location=(0, 0, -0.05))
+    bpy.ops.object.transform_apply(location=True)
+    for ob in (frame, led):
+        for c in ob.users_collection:
+            c.objects.unlink(ob)
+    return frame, led
+
+
+def line_box(lo, hi, mat, r=0.015):
+    c = [Vector((x, y, z)) for z in (lo[2], hi[2]) for y in (lo[1], hi[1]) for x in (lo[0], hi[0])]
+    for a in range(8):
+        for b in range(a + 1, 8):
+            if sum(c[a][i] != c[b][i] for i in range(3)) == 1:
+                d = c[b] - c[a]
+                mesh_obj("edge", bpy.ops.mesh.primitive_cylinder_add, mat, radius=r, depth=d.length,
+                         vertices=8, location=(c[a] + c[b]) / 2,
+                         rotation=d.to_track_quat("Z", "Y").to_euler())
+
+
+def stage(room):
+    hx, hy, hz = room[0] / 2, room[1] / 2, room[2]
+    floor = mat_principled("floor", (0.012, 0.013, 0.017), rough=0.22, metal=0.0)
+    mesh_obj("floor", bpy.ops.mesh.primitive_plane_add, floor, size=120)
+    grid = mat_emit("grid", (0.25, 0.4, 0.7), 0.35)
+    for v in np.arange(-hx, hx + 1e-6, 2.0):
+        mesh_obj("gx", bpy.ops.mesh.primitive_cube_add, grid, size=1, location=(v, 0, 0.001)).scale = (0.012, 2 * hy, 0.001)
+    for v in np.arange(-hy, hy + 1e-6, 2.0):
+        mesh_obj("gy", bpy.ops.mesh.primitive_cube_add, grid, size=1, location=(0, v, 0.001)).scale = (2 * hx, 0.012, 0.001)
+    line_box((-hx, -hy, 0), (hx, hy, hz), mat_emit("room", (0.35, 0.5, 0.85), 0.8))
+    # soft key light from above so the airframes read against the dark
+    bpy.ops.object.light_add(type="AREA", location=(0, 0, hz + 6))
+    key = bpy.context.active_object
+    key.data.size = 2 * hx
+    key.data.energy = 900
+    key.data.color = (0.75, 0.82, 1.0)
+
+
+def compositor(sc):
+    ng = bpy.data.node_groups.new("comp", "CompositorNodeTree")
+    ng.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    sc.compositing_node_group = ng
+    rl = ng.nodes.new("CompositorNodeRLayers")
+    glare = ng.nodes.new("CompositorNodeGlare")
+    glare.inputs["Type"].default_value = "Bloom"
+    glare.inputs["Threshold"].default_value = 1.0
+    glare.inputs["Strength"].default_value = 0.9
+    glare.inputs["Size"].default_value = 0.55
+    ng.links.new(rl.outputs["Image"], glare.inputs["Image"])
+    out = ng.nodes.new("NodeGroupOutput")
+    ng.links.new(glare.outputs["Image"], out.inputs[0])
+
+
+def render_setup(sc, a):
+    sc.render.engine = "CYCLES"
+    rx, ry = (int(v) for v in a.res.split("x"))
+    sc.render.resolution_x, sc.render.resolution_y = rx, ry
+    sc.render.fps = a.fps
+    sc.cycles.samples = a.samples
+    sc.cycles.use_denoising = True
+    sc.cycles.max_bounces = 4
+    sc.render.use_persistent_data = True
+    sc.render.image_settings.file_format = "PNG"
+    sc.view_settings.view_transform = "AgX"
+    sc.view_settings.exposure = a.exposure
+    try:
+        sc.view_settings.look = "AgX - Medium High Contrast"
+    except Exception:
+        pass
+    if not a.cpu:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+        for dev in ("OPTIX", "CUDA"):
+            try:
+                prefs.compute_device_type = dev
+                prefs.get_devices()
+                if [d for d in prefs.devices if d.type == dev]:
+                    for d in prefs.devices:
+                        d.use = d.type == dev
+                    sc.cycles.device = "GPU"
+                    print(f"[blender] {dev}")
+                    break
+            except Exception as e:
+                print("[blender] no", dev, e)
+    world = bpy.data.worlds.new("night")
+    sc.world = world
+    world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.004, 0.005, 0.01, 1)
+    compositor(sc)
+
+
+def look_at(ob, target):
+    ob.rotation_mode = "QUATERNION"
+    ob.rotation_quaternion = (Vector(target) - ob.location).to_track_quat("-Z", "Y")
+
+
+# ------------------------------------------------------------------ main
+def main():
+    a = args()
+    room = [float(v) for v in a.room.split(",")]
+    times, pos, vel, names, forms, plan = load_run(a.run)
+    N = pos.shape[1]
+    end = a.end if a.end is not None else times[-1]
+    fpsim = a.fps / a.speed  # video frames per sim second
+    to_frame = lambda t: 1.0 + (t - a.start) * fpsim
+    n_frames = int(math.floor(to_frame(end)))
+    print(f"[blender] {N} drones, {len(times)} samples, sim {a.start:.0f}-{end:.0f} s -> {n_frames} frames")
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    sc = bpy.context.scene
+    render_setup(sc, a)
+    sc.frame_start, sc.frame_end = 1, n_frames
+    stage(room)
+    frame_mesh, led_mesh = drone_template()
+
+    # tilt toward the acceleration, like a real multirotor (a = dv/dt, lightly smoothed)
+    acc = np.gradient(vel, times, axis=0)
+    ker = np.ones(3) / 3
+    acc = np.apply_along_axis(lambda x: np.convolve(x, ker, mode="same"), 0, acc)
+    pitch = np.arctan2(acc[..., 0], G)
+    roll = -np.arctan2(acc[..., 1], G)
+
+    cols = led_colors(names, forms, plan, times, pos, a)
+    keep = (times >= a.start - 1.0) & (times <= end + 1.0)
+    fr = to_frame(times[keep])
+    # LED keys: dim white while CBBA negotiates on the pad, lights up at take-off,
+    # then fades to each formation's color once it becomes the target
+    led_keys = [(a.start, 0.18 * cols[0]), (a.start_offset - 0.5, 0.18 * cols[0]), (a.start_offset + 0.8, cols[0])]
+    for f in range(1, len(forms)):
+        t0 = a.start_offset + (f - 1) * a.segment_time
+        led_keys += [(t0 + 1.0, None), (t0 + 1.0 + a.fade, f)]  # after the take-off key at +0.8
+    for i in range(N):
+        d = bpy.data.objects.new(f"drone_{i:03d}", None)
+        sc.collection.objects.link(d)
+        for src in (frame_mesh, led_mesh):
+            ob = bpy.data.objects.new(f"{src.name}_{i:03d}", src.data)
+            ob.parent = d
+            sc.collection.objects.link(ob)
+            if src is led_mesh:
+                led = ob
+        d.animation_data_create()
+        bake(d, "location", fr, pos[keep, i])
+        bake(d, "rotation_euler", fr, np.stack([roll[keep, i], pitch[keep, i], np.zeros(keep.sum())], 1))
+        led.animation_data_create()
+        lf, lc, prev = [], [], None
+        for t, c in led_keys:
+            if c is None:
+                c = prev  # hold the previous color until the fade starts
+            elif isinstance(c, int):
+                c = cols[c][i]
+            lf.append(to_frame(t))
+            lc.append([*c, 1.0])
+            prev = c
+        bake(led, "color", np.array(lf), np.array(lc), interp="LINEAR")
+
+    # camera: slow orbit around the room, ~0.6 turn over the clip
+    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+    sc.collection.objects.link(cam)
+    sc.camera = cam
+    cam.data.lens = 30
+    cam.data.clip_end = 300
+    target = Vector((0, 0, room[2] * 0.4))
+    radius, height = 1.15 * max(room[0], room[1]), 0.85 * room[2] + 2
+    cam_frames = np.arange(1, n_frames + 1, 5)
+    cam.animation_data_create()
+    locs, quats = [], []
+    for f in cam_frames:
+        u = (f - 1) / max(n_frames - 1, 1)
+        ang = math.radians(-120) + 0.6 * 2 * math.pi * u
+        cam.location = Vector((radius * math.cos(ang), radius * math.sin(ang), height))
+        look_at(cam, target)
+        locs.append(tuple(cam.location))
+        quats.append(tuple(cam.rotation_quaternion))
+    bake(cam, "location", cam_frames, locs)
+    bake(cam, "rotation_quaternion", cam_frames, quats)
+
+    # captions (video seconds) for the ffmpeg overlay
+    os.makedirs(a.out, exist_ok=True)
+    vt = lambda t: max(0.0, (t - a.start) / a.speed)
+    caps = [dict(t0=0.0, t1=vt(a.start_offset), text="CBBA consensus on the pad")]
+    for f in range(1, len(forms)):
+        t0 = a.start_offset + (f - 1) * a.segment_time
+        if t0 < end:
+            caps.append(dict(t0=vt(t0), t1=vt(min(t0 + a.segment_time, end)), text=f"{f}  {names[f]}"))
+    json.dump(dict(captions=caps, drones=N, speed=a.speed, fps=a.fps, frames=n_frames),
+              open(os.path.join(a.out, "captions.json"), "w"), indent=1)
+
+    if a.preview:
+        shots = [a.start_offset - 1.0] + [a.start_offset + f * a.segment_time - 1.0 for f in range(1, len(forms))]
+        for j, t in enumerate(shots):
+            if t > end:
+                break
+            sc.frame_set(int(round(to_frame(t))))
+            sc.render.filepath = os.path.join(a.out, f"preview_{j:02d}_{names[j]}.png")
+            bpy.ops.render.render(write_still=True)
+            print(f"[blender] wrote {sc.render.filepath}")
+        return
+    for f in range(1, n_frames + 1):
+        path = os.path.join(a.out, f"frame_{f:04d}.png")
+        if a.skip_existing and os.path.exists(path):
+            continue
+        sc.frame_set(f)
+        sc.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        if f % 50 == 0:
+            print(f"[blender] frame {f}/{n_frames}", flush=True)
+
+
+main()

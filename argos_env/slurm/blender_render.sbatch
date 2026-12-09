@@ -3,6 +3,7 @@
 # Makes the run first with the Python emulator if results/$RUN has no trajectory.csv.
 #   cd argos_env && sbatch slurm/blender_render.sbatch                    # 50 drones, full video
 #   ARGS="--preview --samples 32" sbatch slurm/blender_render.sbatch      # one still per formation
+#   FONT=/path/DejaVuSans-Bold.ttf BLENDER_XLIBS=/path/xlibs sbatch ...   # headless GPU nodes
 #   RUN=emu_p5_n100 FORMATIONS=formations/show100.csv sbatch ...           # another show file
 #SBATCH -J swarm_blender
 #SBATCH -p short
@@ -20,9 +21,9 @@ FORMATIONS=${FORMATIONS:-formations/show50.csv}
 PY=${PY:-$HOME/miniconda3/envs/cv/bin/python}
 BLENDER=${BLENDER:-$HOME/blender-5.1.2-linux-x64/blender}
 FF=${FF:-$HOME/miniconda3/envs/cv/bin/ffmpeg}
-FONT=${FONT:-/scratch/$USER/envs/fonts/DejaVuSans-Bold.ttf}   # GPU nodes have no system fonts
-# GPU nodes lack a few X client libs that Blender links against
-export LD_LIBRARY_PATH=/scratch/$USER/envs/blender_xlibs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+FONT=${FONT:-$(fc-match -f '%{file}' 'DejaVu Sans:bold' 2>/dev/null || true)}  # set FONT=... if the node has no fonts
+# BLENDER_XLIBS=dir: extra X client libs for GPU nodes that lack the ones Blender links against
+[[ -n ${BLENDER_XLIBS:-} ]] && export LD_LIBRARY_PATH=$BLENDER_XLIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
 if [[ ! -f results/$RUN/trajectory.csv ]]; then
   echo "[sim] results/$RUN missing -> emulator"
@@ -41,7 +42,7 @@ echo "[render] $N frames in $(( ($(date +%s) - START) / 60 )) min"
 VF=$($PY - "$OUT/captions.json" "$FONT" <<'EOF'
 import json, sys
 c = json.load(open(sys.argv[1])); font = sys.argv[2]
-style = f"fontfile={font}:fontcolor=white:box=1:boxcolor=0x0b1530aa:boxborderw=14"
+style = (f"fontfile={font}:" if font else "") + "fontcolor=white:box=1:boxcolor=0x0b1530aa:boxborderw=14"
 f = [f"drawtext={style}:text='Decentralized CBBA  -  {c['drones']} drones  -  {c['speed']:g}x':x=w*0.03:y=h*0.05:fontsize=h*0.032"]
 for s in c["captions"]:
     f.append(f"drawtext={style}:text='{s['text']}':x=w*0.03:y=h*0.88:fontsize=h*0.042"

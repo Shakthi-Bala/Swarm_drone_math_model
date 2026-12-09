@@ -46,6 +46,7 @@ def args():
     ap.add_argument("--exposure", type=float, default=0.0)
     ap.add_argument("--preview", action="store_true", help="one still per formation instead of the video")
     ap.add_argument("--skip-existing", action="store_true")
+    ap.add_argument("--frames", help="render only frames A-B (to split the video over several jobs)")
     ap.add_argument("--cpu", action="store_true")
     return ap.parse_args(argv)
 
@@ -134,8 +135,11 @@ def fcurves(ob):
 def bake(ob, path, frames, values, interp="BEZIER"):
     """Keyframe ob.<path> (all components) at frames with values (len(frames) x dim), in bulk."""
     values = np.asarray(values, float).reshape(len(frames), -1)
-    for c in range(values.shape[1]):
-        ob.keyframe_insert(path, index=c, frame=float(frames[0]))
+    if values.shape[1] == 1:
+        ob.keyframe_insert(path, frame=float(frames[0]))  # scalar property: no index
+    else:
+        for c in range(values.shape[1]):
+            ob.keyframe_insert(path, index=c, frame=float(frames[0]))
     for fc in fcurves(ob):
         if fc.data_path != path:
             continue
@@ -147,8 +151,9 @@ def bake(ob, path, frames, values, interp="BEZIER"):
         fc.keyframe_points.foreach_set("interpolation",
                                        [bpy.types.Keyframe.bl_rna.properties["interpolation"]
                                         .enum_items[interp].value] * len(frames))
-        for kp in fc.keyframe_points:
-            kp.handle_left_type = kp.handle_right_type = "AUTO_CLAMPED"
+        if interp == "BEZIER":
+            for kp in fc.keyframe_points:
+                kp.handle_left_type = kp.handle_right_type = "AUTO_CLAMPED"
         fc.update()
 
 
@@ -329,6 +334,109 @@ def render_setup(sc, a):
     compositor(sc)
 
 
+def ease(u):
+    u = np.clip(u, 0.0, 1.0)
+    return u * u * (3 - 2 * u)
+
+
+def damped(x, tau):
+    """Zero-lag exponential smoothing along axis 0 (a steady camera operator)."""
+    out = x.copy(); al = 1.0 / max(tau, 1.0)
+    for i in range(1, len(out)):
+        out[i] = out[i - 1] + al * (x[i] - out[i - 1])
+    for i in range(len(out) - 2, -1, -1):
+        out[i] = out[i + 1] + al * (out[i] - out[i + 1])
+    return out
+
+
+def shot_list(a, names, forms, times, pos, room, end):
+    """[(t0, t1, name, fn)], fn(t, u) -> (cam locs, targets, lens per frame, f-stop) with u in [0, 1].
+
+    Every formation gets two shots: a moving one while the drones travel (first 44% of its window)
+    and a composed one that shows the finished shape. Designed for the 20 x 20 x 8 m room and scaled
+    with it; formations with unknown names get a follow-cam and an orbit."""
+    sx = max(room[0], room[1]) / 20.0
+    sz = room[2] / 8.0
+    C = np.array([0.0, 0.0, 4.0 * sz])
+    V = lambda *p: np.array(p, float)
+    used = set()
+
+    def path(l0, l1, t0_, t1_, lens0, lens1=None, fstop=11.0):
+        l0, l1, t0_, t1_ = (np.asarray(v, float) for v in (l0, l1, t0_, t1_))
+        def fn(t, u):
+            e = ease(u)[:, None]
+            lz = lens0 + ((lens1 or lens0) - lens0) * e[:, 0]
+            return l0 + (l1 - l0) * e, t0_ + (t1_ - t0_) * e, lz, fstop
+        return fn
+
+    def orbit(r, h, a0, a1, lens, tgt=C, fstop=11.0):
+        def fn(t, u):
+            ang = np.radians(a0 + (a1 - a0) * u)  # constant angular speed reads as a dolly track
+            L = np.stack([tgt[0] + r * np.cos(ang), tgt[1] + r * np.sin(ang), np.full(len(u), h)], 1)
+            return L, np.tile(tgt, (len(u), 1)), np.full(len(u), lens), fstop
+        return fn
+
+    def follow(ta, tb, back=3.2, up=1.3, lens=38):
+        """Chase the drone that travels furthest in [ta, tb]; shallow focus on it."""
+        ka, kb = (int(np.argmin(np.abs(times - x))) for x in (ta, tb))
+        disp = np.linalg.norm(pos[kb] - pos[ka], axis=1)
+        disp[list(used)] = -1
+        i = int(np.argmax(disp)); used.add(i)
+        d = pos[kb, i] - pos[ka, i]; d[2] = 0
+        d = d / np.linalg.norm(d) if np.linalg.norm(d) > 0.5 else V(0, 1, 0)
+        side = V(-d[1], d[0], 0)
+        def fn(t, u):
+            P = np.stack([np.interp(t, times, pos[:, i, c]) for c in range(3)], 1)
+            Ps = damped(P, 6)
+            L = Ps - back * sx * d + 0.7 * back * sx * side + V(0, 0, up * sz)
+            T = damped(P, 2) + 1.5 * d
+            return L, T, np.full(len(t), lens), 2.8
+        return fn
+
+    Ps, T = a.start_offset, a.segment_time
+    shots = [(a.start, Ps, "pad dolly",
+              path(V(-9, -8, 0.9) * [sx, sx, sz], V(-3, -7.5, 0.7) * [sx, sx, sz],
+                   V(0, -2, 0.3) * [sx, sx, 1], V(1, -1, 0.5) * [sx, sx, 1], 28, fstop=4.0))]
+    for f in range(1, len(names)):
+        t0, tm, t1 = Ps + (f - 1) * T, Ps + (f - 1) * T + 0.44 * T, Ps + f * T
+        if t0 >= end:
+            break
+        n = names[f]
+        L = lambda x, y, z: V(x * sx, y * sx, z * sz)
+        if n == "ring":
+            A = path(L(0, -12, 0.6), L(4, -11, 1.2), L(0, 0, 1.5), L(0, 0, 4), 24)          # low angle, take-off
+            B = path(L(0, -10, 19), L(-4, -13, 13), C, C, 30)                                # crane down
+        elif n == "sphere":
+            A = follow(t0, tm)
+            B = orbit(13 * sx, 6 * sz, 200, 250, 40)
+        elif n == "heart":
+            A = path(L(-8, -17, 5), L(8, -17, 5), L(-3, 0, 4), L(3, 0, 4), 30)               # tracking shot
+            B = path(L(0, -6, 28), L(2, -5, 27), L(0, 0.5, 4), L(0, 0.5, 4), 30)             # top-down
+        elif n == "helix":
+            def A(t, u, r=1.2 * sx):                                                         # inside, looking up
+                ang = np.radians(-90 + 80 * u)
+                Lc = np.stack([r * np.cos(ang), r * np.sin(ang), np.full(len(u), 0.5 * sz)], 1)
+                return Lc, np.tile(V(0.3, 0.3, 7.5 * sz), (len(u), 1)), np.full(len(u), 16.0), 11.0
+            B = orbit(11 * sx, 4 * sz, 300, 360, 35)
+        elif n == "box":
+            A = follow(t0, tm)
+            B = path(L(-13.4, -13.4, 10), L(-9.2, -9.2, 7), C, C, 35)                        # dolly in
+        elif n == "wall":
+            A = path(L(12, -9, 1), L(10, -11, 4), C, C, 28)                                  # rising diagonal
+            B = path(L(0, -21, 4), L(0, -15, 4), C, C, 32)                                   # frontal push-in
+        elif n == "wave":
+            A = path(L(-13, -9, 1.5), L(-5, -14, 1.8), C, C, 26)                             # low sweep
+            B = orbit(15 * sx, 10 * sz, 250, 300, 32)
+        elif n == "land":
+            A = follow(t0, tm, up=1.8)
+            B = path(L(-3, -10, 3), L(-9, -20, 15), L(0, 0, 2), L(0, 0, 1), 30)              # pull back, the end
+        else:
+            A, B = follow(t0, tm), orbit(13 * sx, 6 * sz, 0, 60, 35)
+        last = f == len(names) - 1 or t1 >= end
+        shots += [(t0, tm, f"{n} A", A), (tm, max(t1, end) if last else t1, f"{n} B", B)]
+    return shots
+
+
 def look_at(ob, target):
     ob.rotation_mode = "QUATERNION"
     ob.rotation_quaternion = (Vector(target) - ob.location).to_track_quat("-Z", "Y")
@@ -394,27 +502,40 @@ def main():
             prev = c
         bake(led, "color", np.array(lf), np.array(lc), interp="LINEAR")
 
-    # camera: slow orbit around the room, ~0.6 turn over the clip
+    # camera: a cut sequence of shots (see shot_list), keyed every frame
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
     sc.collection.objects.link(cam)
     sc.camera = cam
-    cam.data.lens = 35
     cam.data.clip_end = 300
-    target = Vector((0, 0, 3.2 * room[2] / 8))
-    dist, elev = 1.15 * max(room[0], room[1]), math.radians(38)  # flat shapes (ring, heart) need height
-    radius, height = dist * math.cos(elev), target.z + dist * math.sin(elev)
-    cam_frames = np.arange(1, n_frames + 1, 5)
+    cam.data.dof.use_dof = True
+    shots = shot_list(a, names, forms, times, pos, room, end)
+    fr = np.arange(1, n_frames + 1)
+    tt = a.start + (fr - 1) / fpsim
+    locs, quats, lens, focus, fstop = [], [], [], [], []
+    shot_of = np.zeros(len(fr), int)
+    for k, (t0, t1, name, fn) in enumerate(shots):
+        m = (tt >= t0) & (tt < t1) if k < len(shots) - 1 else tt >= t0
+        shot_of[m] = k
+    for k, (t0, t1, name, fn) in enumerate(shots):
+        idx = np.nonzero(shot_of == k)[0]
+        if not len(idx):
+            continue
+        L, T, lz, fs = fn(tt[idx], (tt[idx] - t0) / max(t1 - t0, 1e-6))
+        for j in range(len(idx)):
+            cam.location = Vector(L[j])
+            look_at(cam, T[j])
+            locs.append(tuple(cam.location)); quats.append(tuple(cam.rotation_quaternion))
+            lens.append(lz[j]); focus.append(float(np.linalg.norm(T[j] - L[j]))); fstop.append(fs)
     cam.animation_data_create()
-    locs, quats = [], []
-    for f in cam_frames:
-        u = (f - 1) / max(n_frames - 1, 1)
-        ang = math.radians(-120) + 0.6 * 2 * math.pi * u
-        cam.location = Vector((radius * math.cos(ang), radius * math.sin(ang), height))
-        look_at(cam, target)
-        locs.append(tuple(cam.location))
-        quats.append(tuple(cam.rotation_quaternion))
-    bake(cam, "location", cam_frames, locs)
-    bake(cam, "rotation_quaternion", cam_frames, quats)
+    bake(cam, "location", fr, locs, interp="LINEAR")
+    bake(cam, "rotation_quaternion", fr, quats, interp="LINEAR")
+    cam.data.animation_data_create()
+    bake(cam.data, "lens", fr, lens, interp="LINEAR")
+    bake(cam.data, "dof.focus_distance", fr, focus, interp="LINEAR")
+    bake(cam.data, "dof.aperture_fstop", fr, fstop, interp="CONSTANT")
+    first = {k: int(fr[shot_of == k][0]) for k in set(shot_of.tolist())}
+    for k in sorted(first):
+        print(f"[blender] shot {k:2d} {shots[k][2]:<18s} from frame {first[k]}")
 
     # captions (video seconds) for the ffmpeg overlay
     os.makedirs(a.out, exist_ok=True)
@@ -427,17 +548,16 @@ def main():
     json.dump(dict(captions=caps, drones=N, speed=a.speed, fps=a.fps, frames=n_frames),
               open(os.path.join(a.out, "captions.json"), "w"), indent=1)
 
-    if a.preview:
-        shots = [a.start_offset - 1.0] + [a.start_offset + f * a.segment_time - 1.0 for f in range(1, len(forms))]
-        for j, t in enumerate(shots):
-            if t > end:
-                break
-            sc.frame_set(int(round(to_frame(t))))
-            sc.render.filepath = os.path.join(a.out, f"preview_{j:02d}_{names[j]}.png")
+    if a.preview:  # the middle frame of every shot
+        for k in sorted(first):
+            span = np.nonzero(shot_of == k)[0]
+            sc.frame_set(int(fr[span[len(span) // 2]]))
+            sc.render.filepath = os.path.join(a.out, f"preview_{k:02d}_{shots[k][2].replace(' ', '_')}.png")
             bpy.ops.render.render(write_still=True)
             print(f"[blender] wrote {sc.render.filepath}")
         return
-    for f in range(1, n_frames + 1):
+    f0, f1 = (int(v) for v in a.frames.split("-")) if a.frames else (1, n_frames)
+    for f in range(max(f0, 1), min(f1, n_frames) + 1):
         path = os.path.join(a.out, f"frame_{f:04d}.png")
         if a.skip_existing and os.path.exists(path):
             continue
@@ -446,6 +566,5 @@ def main():
         bpy.ops.render.render(write_still=True)
         if f % 50 == 0:
             print(f"[blender] frame {f}/{n_frames}", flush=True)
-
 
 main()

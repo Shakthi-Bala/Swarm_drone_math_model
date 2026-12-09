@@ -4,6 +4,7 @@
 #   cd argos_env && sbatch slurm/blender_render.sbatch                    # 50 drones, full video
 #   ARGS="--preview --samples 32" sbatch slurm/blender_render.sbatch      # one still per formation
 #   FONT=/path/DejaVuSans-Bold.ttf BLENDER_XLIBS=/path/xlibs sbatch ...   # headless GPU nodes
+#   FRAMES=1-450 sbatch ...; ENCODE_ONLY=1 sbatch --dependency=afterok:<ids> ...  # split over GPUs
 #   RUN=emu_p5_n100 FORMATIONS=formations/show100.csv sbatch ...           # another show file
 #SBATCH -J swarm_blender
 #SBATCH -p short
@@ -32,9 +33,10 @@ fi
 OUT=results/$RUN/blender
 mkdir -p "$OUT"
 START=$(date +%s)
-$BLENDER -b --factory-startup -P tools/blender_render.py -- --run "results/$RUN" --out "$OUT" ${ARGS:-} 2>&1 \
+[[ -n ${ENCODE_ONLY:-} ]] || $BLENDER -b --factory-startup -P tools/blender_render.py -- --run "results/$RUN" --out "$OUT" ${FRAMES:+--frames $FRAMES} ${ARGS:-} 2>&1 \
   | grep -vE "^Fra:|Synchronizing|Updating|Loading render kernels|Saved:|Time:|Remaining" || true
 [[ ${ARGS:-} == *--preview* ]] && { ls "$OUT"/preview_*.png; exit 0; }
+[[ -n ${FRAMES:-} ]] && { echo "[render] frames $FRAMES done in $(( ($(date +%s) - START) / 60 )) min"; exit 0; }
 N=$(ls "$OUT"/frame_*.png | wc -l)
 echo "[render] $N frames in $(( ($(date +%s) - START) / 60 )) min"
 

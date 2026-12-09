@@ -1,11 +1,11 @@
 # Decentralized indoor drone show
 
 <p align="center">
-  <img src="argos_env/docs/phase5/blender.gif" width="100%" alt="50 drones fly the full show with decentralized CBBA, rendered in Blender">
+  <img src="argos_env/docs/phase5/blender.webp" width="100%" alt="50 drones fly the full show with decentralized CBBA, rendered in Blender">
 </p>
 
 <p align="center"><b>50 drones · no central controller · every LED is one drone flying to the slots it won in a decentralized auction (CBBA)</b><br>
-<sub>Simulated flight paths rendered in Blender Cycles: 8 formations, 17 camera shots, launch to landing. GIF at 20× real time; <a href="#blender-render">how it's made</a>.</sub></p>
+<sub>Simulated flight paths rendered in Blender Cycles: 8 formations, 17 camera shots, launch to landing. 12× real time; <a href="#blender-render">how it's made</a>.</sub></p>
 
 Fifty drones fly through a sequence of 3D formations in a 20 × 20 × 8 m room, with **no central controller**. Every drone runs the same Buzz script in the ARGoS simulator. It knows only its own position, the show file, and what nearby drones tell it over a 5 m radio. Five phases build up the show, one question at a time: how to fly safely, and how to decide who goes where.
 
@@ -215,14 +215,14 @@ $$
 
 ### Blender render
 
-The GIF at the top is this 50-drone CBBA run, rendered in Blender (Cycles) as a cinematic video: quadcopter models with LEDs, 17 camera shots that cut on each formation change, and one caption per phase. Each LED takes its color from its slot in the formation.
+The animation at the top is this 50-drone CBBA run, rendered in Blender (Cycles) as a cinematic video: quadcopter models with LEDs, 17 camera shots that cut on each formation change, and one caption per phase. Each LED takes its color from its slot in the formation.
 
 ```bash
 cd argos_env
 sbatch slurm/blender_render.sbatch          # run (if missing) -> GPU render -> results/emu_p5_cbba/blender/emu_p5_cbba.mp4
 ```
 
-The GIF plays the video 5× faster again (12 s, 640 px). The full video is 1080p, 30 fps, 59 s (4× real time). Rendering takes about 4 GPU-hours (≈ 8 s per frame); `FRAMES=a-b` splits it across GPUs, and `ARGS="--preview"` renders one still per shot. Options are in `argos_env/tools/blender_render.py`.
+The README animation is an animated WebP (full color, unlike a 256-color GIF) at 1280 px, playing the video 3× faster (20 s). The full video is 1080p, 30 fps, 59 s (4× real time). Rendering takes about 4 GPU-hours (≈ 8 s per frame); `FRAMES=a-b` splits it across GPUs, and `ARGS="--preview"` renders one still per shot. Options are in `argos_env/tools/blender_render.py`.
 
 ## Challenge: the optimal assignment
 

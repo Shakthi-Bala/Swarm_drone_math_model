@@ -545,7 +545,8 @@ def main():
     for f in range(1, len(forms)):
         t0 = a.start_offset + (f - 1) * a.segment_time
         if t0 < end:
-            caps.append(dict(t0=vt(t0), t1=vt(min(t0 + a.segment_time, end)), text=f"{f}  {names[f]}"))
+            last = f == len(forms) - 1 or t0 + a.segment_time >= end
+            caps.append(dict(t0=vt(t0), t1=vt(end if last else t0 + a.segment_time), text=f"{f}  {names[f]}"))
     json.dump(dict(captions=caps, drones=N, speed=a.speed, fps=a.fps, frames=n_frames),
               open(os.path.join(a.out, "captions.json"), "w"), indent=1)
 

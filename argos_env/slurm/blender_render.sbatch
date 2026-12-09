@@ -67,6 +67,6 @@ EOF
 FPS=$($PY -c "import json;print(json.load(open('$OUT/captions.json'))['fps'])")
 $FF -loglevel error -y -framerate "$FPS" -i "$OUT/frame_%04d.png" -vf "$VF" \
   -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p "$OUT/$RUN.mp4"
-$FF -loglevel error -y -i "$OUT/$RUN.mp4" -vf "fps=12,scale=640:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse" \
+$FF -loglevel error -y -i "$OUT/$RUN.mp4" -vf "fps=8,scale=480:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse" \
   "$OUT/$RUN.gif"
 ls -la "$OUT"/*.mp4 "$OUT"/*.gif

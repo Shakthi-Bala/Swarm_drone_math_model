@@ -69,4 +69,7 @@ $FF -loglevel error -y -framerate "$FPS" -i "$OUT/frame_%04d.png" -vf "$VF" \
   -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p "$OUT/$RUN.mp4"
 $FF -loglevel error -y -i "$OUT/$RUN.mp4" -vf "fps=8,scale=480:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse" \
   "$OUT/$RUN.gif"
+# small README gif (~2-4 MB): the whole show sped up 3.5x at 480 px
+$FF -loglevel error -y -i "$OUT/$RUN.mp4" -vf "setpts=PTS/3.5,fps=10,scale=480:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer:bayer_scale=4" \
+  "$OUT/${RUN}_small.gif"
 ls -la "$OUT"/*.mp4 "$OUT"/*.gif

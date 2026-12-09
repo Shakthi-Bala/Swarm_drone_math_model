@@ -206,6 +206,17 @@ $$
 |---|---|
 | ![Phase 5 scaled to 100 drones](argos_env/docs/phase5/phase5_N100.gif) | ![Phase 5 scaled to 150 drones](argos_env/docs/phase5/phase5_N150.gif) |
 
+**Blender render.** The same 50-drone CBBA run, rendered in Blender (Cycles) as a cinematic video: quadcopter models with LEDs, 17 camera shots that cut on each formation change, and one caption per phase. Each LED takes its color from its slot in the formation.
+
+![Phase 5 CBBA show rendered in Blender, 50 drones](argos_env/docs/phase5/blender.gif)
+
+```bash
+cd argos_env
+sbatch slurm/blender_render.sbatch          # run (if missing) -> GPU render -> results/emu_p5_cbba/blender/emu_p5_cbba.mp4
+```
+
+The GIF plays the video 4.5× faster again (13 s, 440 px). The full video is 1080p, 30 fps, 59 s (4× real time). Rendering takes about 4 GPU-hours (≈ 8 s per frame); `FRAMES=a-b` splits it across GPUs, and `ARGS="--preview"` renders one still per shot. Options are in `argos_env/tools/blender_render.py`.
+
 ## Challenge: the optimal assignment
 
 With centralized preplanning, the shortest total distance has an exact answer. After every transition the drones occupy exactly the slots of the new formation, whoever went where. So the transitions don't affect each other, and the minimum is a sum of independent assignment problems:

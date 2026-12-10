@@ -45,6 +45,8 @@ def args():
     ap.add_argument("--res", default="1920x1080")
     ap.add_argument("--samples", type=int, default=64)
     ap.add_argument("--exposure", type=float, default=0.0)
+    ap.add_argument("--led-scale", type=float, default=None,
+                    help="LED size and brightness factor; default sqrt(room width / 20 m), so LEDs stay visible in big rooms")
     ap.add_argument("--preview", action="store_true", help="one still per formation instead of the video")
     ap.add_argument("--skip-existing", action="store_true")
     ap.add_argument("--frames", help="render only frames A-B (to split the video over several jobs)")
@@ -209,7 +211,7 @@ def mesh_obj(name, op, mat, **kw):
     return ob
 
 
-def drone_template():
+def drone_template(led_scale=1.0):
     """Quadcopter parts (meshes at the drone origin), sized to the sim's 0.35 m body radius."""
     carbon = mat_principled("carbon", (0.02, 0.02, 0.025), rough=0.35, metal=0.3)
     shell = mat_principled("shell", (0.75, 0.77, 0.8), rough=0.3, metal=0.3)
@@ -244,7 +246,7 @@ def drone_template():
     bpy.ops.object.join()
     frame = bpy.context.active_object
     frame.name = "drone_frame"
-    led = mesh_obj("led", bpy.ops.mesh.primitive_uv_sphere_add, mat_led(30.0), radius=0.055,
+    led = mesh_obj("led", bpy.ops.mesh.primitive_uv_sphere_add, mat_led(30.0 * led_scale), radius=0.055 * led_scale,
                    segments=16, ring_count=8, location=(0, 0, -0.05))
     bpy.ops.object.transform_apply(location=True)
     for ob in (frame, led):
@@ -460,7 +462,8 @@ def main():
     render_setup(sc, a)
     sc.frame_start, sc.frame_end = 1, n_frames
     stage(room)
-    frame_mesh, led_mesh = drone_template()
+    led_scale = a.led_scale or max(1.0, (max(room[0], room[1]) / 20.0) ** 0.5)
+    frame_mesh, led_mesh = drone_template(led_scale)
 
     # tilt toward the acceleration, like a real multirotor (a = dv/dt, lightly smoothed)
     acc = np.gradient(vel, times, axis=0)

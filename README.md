@@ -5,7 +5,7 @@
 </p>
 
 <p align="center"><b>50 drones · no central controller · every LED is one drone flying to the slots it won in a decentralized auction (CBBA)</b><br>
-<sub>Simulated flight paths rendered in Blender Cycles: 8 formations, 17 camera shots, launch to landing. 12× real time; <a href="#blender-render">100-drone version and how it's made</a>.</sub></p>
+<sub>Simulated flight paths rendered in Blender Cycles: 8 formations, 17 camera shots, launch to landing. 12× real time; <a href="#blender-render">100- and 150-drone versions and how it's made</a>.</sub></p>
 
 Fifty drones fly through a sequence of 3D formations in a 20 × 20 × 8 m room, with **no central controller**. Every drone runs the same Buzz script in the ARGoS simulator. It knows only its own position, the show file, and what nearby drones tell it over a 5 m radio. Five phases build up the show, one question at a time: how to fly safely, and how to decide who goes where.
 
@@ -223,11 +223,19 @@ The animation at the top is this 50-drone CBBA run, rendered in Blender (Cycles)
   <img src="argos_env/docs/phase5/blender_n100.webp" width="100%" alt="100 drones fly the full show with decentralized CBBA, rendered in Blender">
 </p>
 
+**150 drones.** Shapes and room scaled 3× (78 × 78 × 38 m), max speed 3 m/s and a 300-task radio chunk; CBBA agrees on a valid plan in 21 s. LEDs grow with the room (size and brightness × √(width / 20 m)) so they stay visible in the wide shots.
+
+<p align="center">
+  <img src="argos_env/docs/phase5/blender_n150.webp" width="100%" alt="150 drones fly the full show with decentralized CBBA, rendered in Blender">
+</p>
+
 ```bash
 cd argos_env
 sbatch slurm/blender_render.sbatch          # run (if missing) -> GPU render -> results/emu_p5_cbba/blender/emu_p5_cbba.mp4
 RUN=emu_p5_n100 FORMATIONS=formations/show100.csv ARGS="--room 44,44,20" \
   EMU_ARGS="--room 44,44,20 --chunk 100 --max-speed 2 --max-accel 4" sbatch slurm/blender_render.sbatch   # 100 drones
+RUN=emu_p5_n150 FORMATIONS=formations/show150.csv ARGS="--room 78,78,38" \
+  EMU_ARGS="--room 78,78,38 --chunk 300 --max-speed 3 --max-accel 6" sbatch slurm/blender_render.sbatch   # 150 drones
 ```
 
 The README animations are animated WebP (full color, unlike a 256-color GIF) at 1280 px, playing the video 3× faster (20 s). Each full video is 1080p, 30 fps, 59 s (4× real time). Rendering takes about 4 GPU-hours for either show (≈ 8 s per frame); `FRAMES=a-b` splits it across GPUs, and `ARGS="--preview"` renders one still per shot. Options are in `argos_env/tools/blender_render.py`.

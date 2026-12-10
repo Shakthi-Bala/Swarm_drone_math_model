@@ -7,6 +7,8 @@
 #   FRAMES=1-450 sbatch ...; ENCODE_ONLY=1 sbatch --dependency=afterok:<ids> ...  # split over GPUs
 #   RUN=emu_p5_n100 FORMATIONS=formations/show100.csv ARGS="--room 44,44,20" \
 #     EMU_ARGS="--room 44,44,20 --chunk 100 --max-speed 2 --max-accel 4" sbatch ...   # 100 drones
+#   RUN=emu_p5_n150 FORMATIONS=formations/show150.csv ARGS="--room 78,78,38" \
+#     EMU_ARGS="--room 78,78,38 --chunk 300 --max-speed 3 --max-accel 6" sbatch ...   # 150 drones
 #SBATCH -J swarm_blender
 #SBATCH -p short
 #SBATCH -N 1

@@ -58,11 +58,11 @@ def renders():
     src = os.path.join(ROOT, "results/emu_p5_cbba/blender/frame_0230.png")
     if os.path.exists(src):
         Image.open(src).convert("RGB").resize((1600, 900), Image.LANCZOS).save(
-            os.path.join(OUT, "fig01_render_ring.jpg"), quality=92)
-        print("wrote fig01_render_ring.jpg")
+            os.path.join(OUT, "fig01a_render_n50.jpg"), quality=92)
+        print("wrote fig01a_render_n50.jpg")
     Image.open(os.path.join(ROOT, "docs/title/title_side.jpg")).convert("RGB").resize(
-        (1600, 900), Image.LANCZOS).save(os.path.join(OUT, "fig09_render_n150.jpg"), quality=92)
-    print("wrote fig09_render_n150.jpg")
+        (1600, 900), Image.LANCZOS).save(os.path.join(OUT, "fig01b_render_n150.jpg"), quality=92)
+    print("wrote fig01b_render_n150.jpg")
     shutil.copy(os.path.join(ROOT, "docs/formations.png"), os.path.join(OUT, "fig02_show.png"))
     print("wrote fig02_show.png")
     # Phase 2: four formations from the greedy and the claims runs, one row each

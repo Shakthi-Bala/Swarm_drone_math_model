@@ -572,4 +572,5 @@ def main():
         if f % 50 == 0:
             print(f"[blender] frame {f}/{n_frames}", flush=True)
 
-main()
+if __name__ == "__main__":  # importable by tools/blender_title.py
+    main()

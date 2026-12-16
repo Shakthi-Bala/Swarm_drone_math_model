@@ -1,6 +1,12 @@
 # Decentralized indoor drone show
 
 [![CI](https://github.com/Shakthi-Bala/Swarm_drone_math_model/actions/workflows/ci.yml/badge.svg)](https://github.com/Shakthi-Bala/Swarm_drone_math_model/actions/workflows/ci.yml)
+![Python 3.10 | 3.11 | 3.12](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-3776AB?logo=python&logoColor=white)
+![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)
+[![ARGoS 3.0.0-beta59](https://img.shields.io/badge/ARGoS-3.0.0--beta59-2E7D32)](https://www.argos-sim.info/)
+[![Buzz](https://img.shields.io/badge/Buzz-swarm%20language-6A1B9A)](https://github.com/NESTLab/Buzz)
+[![Blender 5.1](https://img.shields.io/badge/Blender-5.1%20Cycles-E87D0D?logo=blender&logoColor=white)](argos_env/tools/blender_render.py)
+[![Report PDF](https://img.shields.io/badge/report-PDF-B31B1B?logo=adobeacrobatreader&logoColor=white)](argos_env/report/report.pdf)
 
 <p align="center">
   <img src="argos_env/docs/phase5/blender.webp" width="100%" alt="50 drones fly the full show with decentralized CBBA, rendered in Blender">

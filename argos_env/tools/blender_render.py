@@ -115,7 +115,6 @@ def led_colors(names, forms, plan, times, pos, a):
     n = pos.shape[1]
     out = [np.tile(ramp("launch", 0), (n, 1))]
     for f in range(1, len(forms)):
-        S = len(forms[f])
         if plan is not None and (plan[:, f] >= 0).all():
             slot = plan[:, f]
         else:

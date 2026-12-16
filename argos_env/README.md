@@ -234,12 +234,17 @@ argos_env/
   tests/orca_test.cpp      ORCA solver check without ARGoS (ctest --test-dir build)
   buzz/lib/show.bzz        shared Buzz helpers
   buzz/template.bzz        starting point for a phase
-  buzz/phases/             phase1_orca.bzz
+  buzz/phases/             one controller per phase: phase1_orca, phase2_greedy(_claims),
+                           phase3_modular, phase4_auction(_v2, _v3), phase5_cbba
   buzz/examples/           naive_goto.bzz (no avoidance)
+  emulator/                Python stand-in for Phase 5 (same CBBA protocol, no ARGoS needed)
   formations/              show files and test scenarios (+ preview PNG)
   experiments/             phase1.sh (sweeps) and phase1_report.py (figures, tables)
-  docs/                    README images; docs/phase1/ holds the Phase 1 write-up
+  docs/                    write-ups, figures and videos for each phase (docs/phase1 ... phase5)
+  figures/                 figures of the written report (tools/report_figures.py)
+  slurm/                   Blender render job for a GPU cluster
   tools/                   gen_formations.py, gen_scenario.py, run.py, analyze.py, render.py,
-                           optimal.py (shortest possible distance, centralized)
+                           optimal.py (shortest possible distance, centralized),
+                           phase5_report.py, blender_render.py, blender_title.py
   results/                 run outputs (not tracked by Git)
 ```

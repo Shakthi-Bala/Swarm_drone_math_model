@@ -1,0 +1,43 @@
+name: CI
+
+# Checks that run without ARGoS: lint, the show generator, the optimal-assignment
+# reference, and a full Phase 5 CBBA run in the Python emulator (about 20 s).
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: argos_env
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install -r tools/requirements.txt pyflakes
+      - name: Lint
+        run: python -m pyflakes tools emulator experiments
+      - name: Show generator reproduces the committed show files
+        run: |
+          S=ring,sphere,heart,helix,box,wall,wave,land
+          python tools/gen_formations.py --drones 50 --shapes $S --out /tmp/show50.csv
+          cmp /tmp/show50.csv formations/show50.csv
+          python tools/gen_formations.py --drones 100 --shapes $S --scale 2 --room 44,44,20 --center-z 10 --out /tmp/show100.csv
+          cmp /tmp/show100.csv formations/show100.csv
+      - name: Optimal assignment is 29.94 m per drone
+        run: python tools/optimal.py formations/show50.csv | tee /tmp/opt.txt && grep -qE "whole show +29\.94" /tmp/opt.txt
+      - name: Phase 5 CBBA reaches a valid plan within 10% of the optimum
+        run: |
+          python emulator/emu_phase5.py --name ci
+          python tools/phase5_report.py results/ci --start-offset 45
+          python - <<'PY'
+          import json
+          s = json.load(open("results/ci/summary.json"))
+          ratio = s["path_length_mean"] / 29.94
+          print(f"plan valid {s['plan_valid']}, distance {s['path_length_mean']:.2f} m, {ratio:.3f}x optimal")
+          assert s["plan_valid"] and ratio < 1.10
+          PY

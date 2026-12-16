@@ -1,4 +1,4 @@
-"""Reference implementation of the Phase 5 CBBA protocol (same logic as buzz/phase5_cbba.bzz).
+"""Reference implementation of the Phase 5 CBBA protocol (same logic as buzz/phases/phase5_cbba.bzz).
 
 Agents sit on the launch pad (formation 0) and exchange CBBA tables over the radio graph
 (range comm_range, one step delay, one message per agent per step carrying one chunk of the
@@ -140,17 +140,12 @@ def plan(forms, comm_range=5.0, chunk=25, R=100.0, max_ticks=1500, quiet=3 * 16 
     nbrs = [[j for j in range(N) if j != i and D[i, j] <= comm_range] for i in range(N)]
     ag = [Agent(i, forms, N, chunk, R) for i in range(N)]
     inbox = [[] for _ in range(N)]
-    last_change = 0
     for t in range(1, max_ticks + 1):
         for i in range(N):
             for m in inbox[i]: ag[i].receive(m, t)
         inbox = [[] for _ in range(N)]
-        changed = False
-        before = [(a.y.copy(), a.z.copy()) for a in ag] if False else None
         for a in ag:
-            zy = (a.z.tobytes(), a.y.tobytes())
             a.step_planning(t)
-            if (a.z.tobytes(), a.y.tobytes()) != zy: changed = True
         for a in ag:
             m = a.message(t)
             for j in nbrs[a.i]: inbox[j].append(m)
@@ -168,7 +163,7 @@ def plan(forms, comm_range=5.0, chunk=25, R=100.0, max_ticks=1500, quiet=3 * 16 
 
 def check(ag):
     """Validate the plan: one agent per task and one task per formation per agent."""
-    F, S = ag[0].F, ag[0].S
+    F = ag[0].F
     owner = {}
     for a in ag:
         for f in range(1, F + 1):

@@ -12,7 +12,7 @@ from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_MARKER_STYLE, XL_TICK_LABEL_POSITION
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.oxml.ns import qn
-from pptx.util import Emu, Inches, Pt
+from pptx.util import Inches, Pt
 
 INK, INK2, MUTED, GRID = "16181D", "4A5260", "6C7A89", "E3E6EA"
 CBBA, OTHER, REF, NAVY = "F2A541", "9AA3AE", "1B2A41", "1B2A41"

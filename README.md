@@ -119,7 +119,7 @@ When the constraints have no common solution (very dense traffic), the drone tak
 - **Full show:** 1 graze, against 370 collisions without avoidance.
 
 **Where ORCA fails** (measured):
-- **Slots closer than 2r = 0.9 m can't all be filled.** The show's ring (0.75 m) reaches 48%.
+- **Slots closer than 2r = 0.9 m can't all be filled.** The show's ring, with slots 0.75 m apart, reaches only 44%.
 - **Dense crossings jam:** 125 drones take 44.5 s instead of 7.5 s.
 - **The acceleration limit causes small grazes.**
 - **A non-cooperating drone breaks the shared-responsibility assumption.**
@@ -216,7 +216,7 @@ $$
 
 → [argos_env/PHASE5.md](argos_env/PHASE5.md)
 
-**Scaling.** The same controller, run with more drones (formations and room scaled linearly, radio budget scaled to fit the growing task table). CBBA still reaches consensus on the pad and flies the full show; collision avoidance is ORCA at `nav_velocity`.
+**Scaling.** The same controller, run with more drones (formations and room scaled linearly, radio budget scaled to fit the growing task table). CBBA still reaches consensus on the pad and flies the full show.
 
 | 100 drones | 150 drones |
 |---|---|
@@ -292,7 +292,7 @@ Add `--gui` to any run to watch it in the ARGoS window. Phases 3 and 4 default t
 
 ## Course project scope
 
-Feedback from the live meeting: the original proposal was centralized, but the course expects a swarm (decentralized) approach.
+This was the final project of a graduate course on swarm intelligence (RBE 511). The brief asked for a swarm approach: no central planner, only local information and communication.
 
 **Problem:** 50+ robots move through a sequence of formations, as in a drone show. How can they do so quickly and safely?
 

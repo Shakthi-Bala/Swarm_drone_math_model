@@ -1,6 +1,6 @@
 # Phase 4 — Final Evaluation: decide-then-fly auction
 
-Date: 2026-11-30. Branch: `phase4-auction`. Controller: `buzz/phases/phase4_auction_v3.bzz`.
+Date: 2026-11-30. Controller: `buzz/phases/phase4_auction_v3.bzz`.
 Default show (50 drones, 9 formations, 20×20×8 m, 25 s/formation). Offline references: optimal (Hungarian) **29.9 m/drone**, preassigned **54.0**.
 
 ## Executive summary
@@ -101,4 +101,4 @@ results/phase4_final/
 ```
 
 Videos: `core/orca_off/seed1/plots/v3_orca_off_seed1_show.mp4` and the other key runs.
-All of `results/` is gitignored (local only). Nothing committed or pushed.
+Run outputs under `results/` are not tracked by Git; the per-formation data behind the figures is in `data/`.

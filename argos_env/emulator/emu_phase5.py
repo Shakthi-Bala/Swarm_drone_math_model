@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Python stand-in for the ARGoS environment, for Phase 5 (CBBA bundle assignment).
 
-NOT the real simulator. Planning runs the exact CBBA protocol of buzz/phase5_cbba.bzz
+NOT the real simulator. Planning runs the exact CBBA protocol of buzz/phases/phase5_cbba.bzz
 (emulator/cbba_ref.py) over the pad's radio graph; flight re-implements the environment's
 dynamics (10 ticks/s, speed cap, acceleration limit, hard walls, collision counting).
 Output goes to results/<name>/ with the same files as tools/run.py (+ plan.csv).

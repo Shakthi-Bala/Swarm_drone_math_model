@@ -1,5 +1,7 @@
 # Decentralized indoor drone show
 
+[![CI](https://github.com/Shakthi-Bala/Swarm_drone_math_model/actions/workflows/ci.yml/badge.svg)](https://github.com/Shakthi-Bala/Swarm_drone_math_model/actions/workflows/ci.yml)
+
 <p align="center">
   <img src="argos_env/docs/phase5/blender.webp" width="100%" alt="50 drones fly the full show with decentralized CBBA, rendered in Blender">
 </p>
@@ -238,7 +240,7 @@ RUN=emu_p5_n150 FORMATIONS=formations/show150.csv ARGS="--room 78,78,38" \
   EMU_ARGS="--room 78,78,38 --chunk 300 --max-speed 3 --max-accel 6" sbatch slurm/blender_render.sbatch   # 150 drones
 ```
 
-The README animations are animated WebP (full color, unlike a 256-color GIF) at 1280 px, playing the video 3× faster (20 s). Each full video is 1080p, 30 fps, 59 s (4× real time). Rendering takes about 4 GPU-hours for either show (≈ 8 s per frame); `FRAMES=a-b` splits it across GPUs, and `ARGS="--preview"` renders one still per shot. Options are in `argos_env/tools/blender_render.py`.
+The README animations are animated WebP (full color, unlike a 256-color GIF) at 1280 px, playing the video 3× faster (20 s). Each full video is 1080p, 30 fps, 59 s (4× real time): the [50-drone video](argos_env/docs/phase5/blender_n50.mp4) and the [100- and 150-drone videos side by side](argos_env/docs/phase5/phase5_scaled_n100_n150.mp4). Rendering takes about 4 GPU-hours for either show (≈ 8 s per frame); `FRAMES=a-b` splits it across GPUs, and `ARGS="--preview"` renders one still per shot. Options are in `argos_env/tools/blender_render.py`.
 
 ## Challenge: the optimal assignment
 
@@ -256,19 +258,27 @@ This optimum ignores collisions: straight lines between matched slots can still 
 
 ```bash
 cd argos_env
-./setup.sh                                                         # once: build, Python env, default show, tests
+./setup.sh                                                       # once: build, Python env, default show, tests
 PY=.venv/bin/python
 
-$PY tools/run.py buzz/phases/phase1_orca.bzz --name p1                                   # Phase 1
-$PY tools/run.py buzz/phase2_greedy.bzz --name p2                                        # Phase 2 (phase2_greedy_claims.bzz for claims)
-$PY tools/run.py buzz/phases/phase3_modular.bzz --param use_orca=1 --name p3             # Phase 3
-$PY tools/run.py buzz/phases/phase4_auction_v3.bzz --param use_orca=1 --name p4          # Phase 4
-$PY tools/run.py buzz/phase5_cbba.bzz --duration 275 --name p5                           # Phase 5 (45 s planning first)
+$PY tools/run.py buzz/phases/phase1_orca.bzz --name p1                         # Phase 1
+$PY tools/run.py buzz/phases/phase2_greedy.bzz --name p2                       # Phase 2 (phase2_greedy_claims.bzz for claims)
+$PY tools/run.py buzz/phases/phase3_modular.bzz --param use_orca=1 --name p3   # Phase 3
+$PY tools/run.py buzz/phases/phase4_auction_v3.bzz --param use_orca=1 --name p4  # Phase 4
+$PY tools/run.py buzz/phases/phase5_cbba.bzz --duration 275 --name p5          # Phase 5 (45 s planning first)
 
 $PY tools/analyze.py results/p1 --segment-time 25                 # collisions, completion, distance
 $PY tools/analyze.py results/p5 --segment-time 25 --start-offset 45
 $PY tools/render.py results/p1 --segment-time 25 --gif            # 3D stills and GIF
 python3 tools/optimal.py formations/show50.csv                    # optimal-assignment reference
+```
+
+Without ARGoS, Phase 5 runs in a Python stand-in that uses the same CBBA protocol and dynamics (about 20 s; this is what CI runs):
+
+```bash
+pip install -r tools/requirements.txt
+python3 emulator/emu_phase5.py --name emu_p5
+python3 tools/phase5_report.py results/emu_p5 --start-offset 45
 ```
 
 Add `--gui` to any run to watch it in the ARGoS window. Phases 3 and 4 default to `use_orca=0`, so pass `--param use_orca=1` for collision avoidance.
@@ -290,11 +300,6 @@ Feedback from the live meeting: the original proposal was centralized, but the c
 - **Phases 2–3:** failure modes and their impact on formation completion.
 - **Phases 4–5:** distance covered, compared with the preassigned assignment.
 - **Challenge:** the optimal assignment, allowing any trick in the book, including centralized preplanning.
-
-## Other material
-
-- [Simulation implementation guide](output/pdf/swarm_drone_simulation_implementation_guide.pdf) and [technical review](REVIEW.md) from the earlier five-drone concept, with its [preview source](sim/demo_preview.py) and [video](output/video/swarm_demo_preview.mp4). The preview renders assigned positions only; it doesn't simulate flight.
-- `swarm_drone_startup_roadmap.pdf` is a local planning document excluded from Git.
 
 ## References
 

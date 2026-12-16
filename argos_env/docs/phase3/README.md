@@ -29,8 +29,8 @@ All paths are under the cloned repo `Swarm_drone_math_model/argos_env/`.
 
 | File | Path | What it is |
 | --- | --- | --- |
-| Phase 3 controller | `argos_env/buzz/phase3.bzz` | The Buzz script every drone runs (our work). |
-| Ablation controller | `argos_env/buzz/phase3_sep.bzz` | Phase 3 + a minimal reactive separation nudge (Section 7A). |
+| Phase 3 controller | `argos_env/buzz/phases/phase3_modular.bzz` | The Buzz script every drone runs. The baseline here is its default (`use_claims=0`, `use_orca=0`). |
+| Ablation controller | not included in the repository | Phase 3 + a minimal reactive separation nudge (Section 7A). |
 | Shared Buzz helpers | `argos_env/buzz/lib/show.bzz` | Vectors, neighbours, show clock, `vel_toward`, `command`. Provided by the env. |
 | Unsafe example | `argos_env/buzz/examples/naive_goto.bzz` | Straight-line to preassigned slot, no avoidance. The baseline. |
 | Experiment file | `argos_env/results/<run>/experiment.argos` | The `.argos` XML is **generated per run** by `tools/run.py` — you do not hand-write it. |
@@ -75,12 +75,12 @@ Seeds: baseline used 1–5; both sweeps used 1–3. Density sweep used shape sca
 
 ## 5. What was run
 
-1. **Baseline** — `phase3.bzz` at `BETA=1.0`, `PICK_RANGE=8`, seeds 1–5, default show.
+1. **Baseline** — `phase3_modular.bzz` at `beta=1.0`, `pick_range=8`, seeds 1–5, default show.
 2. **Parameter sweep** — `BETA ∈ {0.3,1.0,3.0}` × `PICK_RANGE ∈ {4,8,16}` m, seeds 1–3 (9 configs × 3 = 27 runs).
 3. **Density sweep** — default controller, formations regenerated at `--scale ∈ {0.6,0.8,1.0}`, seeds 1–3 (9 runs).
 4. **Reference videos** — `naive_goto` (unsafe baseline) and `phase3` runs rendered to GIF/MP4.
 
-The aggregated tables are in `argos_env/PHASE3_NOTES.md`; the per-run outputs are under `argos_env/results/`.
+The aggregated results are the CSV files in this folder; per-run outputs go to `argos_env/results/` (not tracked by Git).
 
 ---
 
@@ -122,7 +122,7 @@ Probabilistic assignment alone caps coverage around one third of slots, never co
 
 ## 7. Videos
 
-GIFs in this folder (`docs/phase3/`). All are the same 230 s show, viewed from the logged trajectories. (MP4 versions live in the team's local `Project/Phase3/videos/`; not committed.)
+GIFs in this folder (`docs/phase3/`). All are the same 230 s show, viewed from the logged trajectories.
 
 | Video | Source run | What to look for |
 | --- | --- | --- |
@@ -131,13 +131,13 @@ GIFs in this folder (`docs/phase3/`). All are the same 230 s show, viewed from t
 | `phase3_dense_fail.gif` | `dens_s06_seed1` | Same controller on the densest show (scale 0.6). Targets are packed, contention explodes, ~1154 collisions — shows how density breaks it. |
 | `phase3_separation.gif` | `sep_seed1` | Ablation (Section 7A): Phase 3 + a crude separation nudge. Drones keep their spacing; collisions drop from ~488 to ~9, but coverage drops too. |
 
-Use `naive_unsafe` → `phase3_working` to show "what we started with vs the probabilistic version," and `phase3_dense_fail` to show the density failure mode. `phase3_separation.gif` (Section 7A) shows the ablation: drones visibly keep their spacing.
+`naive_unsafe` and `phase3_working` contrast the unsafe baseline with probabilistic assignment, `phase3_dense_fail` shows the density failure, and `phase3_separation` shows the ablation of Section 7A.
 
 ---
 
 ## 7A. Ablation — minimal separation nudge
 
-To quantify how much of the collision problem is really an *assignment* problem versus an *avoidance* problem, we ran an ablation: the same probabilistic assignment, with one change to navigation. On top of the straight-line pull to its slot, each drone adds a repulsion away from any neighbour it hears within 1.5 m (linear falloff, gain 1.5), then caps the result at 1 m/s. This is **not** ORCA and **not** Phase 1 — just a crude "push apart when close" term. The controller is `argos_env/buzz/phase3_sep.bzz`; the real `phase3.bzz` is untouched.
+To quantify how much of the collision problem is really an *assignment* problem versus an *avoidance* problem, we ran an ablation: the same probabilistic assignment, with one change to navigation. On top of the straight-line pull to its slot, each drone adds a repulsion away from any neighbour it hears within 1.5 m (linear falloff, gain 1.5), then caps the result at 1 m/s. This is **not** ORCA and **not** Phase 1 — just a crude "push apart when close" term. That variant of the controller is not included in the repository; the results below are from its runs.
 
 Results (means, seeds 1–3):
 
@@ -159,67 +159,34 @@ Takeaway for the project: avoidance is cheap and dominates the collision metric,
 
 ---
 
-## 8. How to run it (for teammates)
+## 8. How to run it
 
-### 8.1 One-time: the path-with-spaces gotcha
-
-The project path contains a space (`RBE511 - Swarm Intelligence`). ARGoS's XML/file loader (ticpp) fails on spaces — it truncates the path at the first space and reports *"Failed to open file."* Work around it by running through a **space-free symlink** to `argos_env` (or move the repo to a path with no spaces):
+Build the environment once (`cd argos_env && ./setup.sh`, see the [environment README](../../README.md)), then:
 
 ```bash
-# make a space-free symlink once
-ln -sfn "/home/<you>/.../Project/Swarm_drone_math_model/argos_env" /tmp/argosenv
+cd argos_env
+PY=.venv/bin/python
+# one run, seed 1, default parameters (beta = 1, pick_range = 8 m)
+$PY tools/run.py buzz/phases/phase3_modular.bzz --name phase3_seed1 --seed 1
+# change the parameters per run
+$PY tools/run.py buzz/phases/phase3_modular.bzz --name phase3_b3_r4 --seed 1 --param beta=3 --param pick_range=4
+# density sweep: fly a denser show
+$PY tools/run.py buzz/phases/phase3_modular.bzz --name dens_s06_seed1 --seed 1 --formations formations/show50_s06.csv
+# completion, collisions and paths; then a 3D still and GIF
+$PY tools/analyze.py results/phase3_seed1 --segment-time 25
+$PY tools/render.py results/phase3_seed1 --segment-time 25 --gif
 ```
 
-### 8.2 One-time: build the environment
+Compare several runs with `tools/analyze.py <run> <run> ... --segment-time 25 --csv out.csv`. Add `--gui` to `run.py` to watch a run in the ARGoS window.
 
-```bash
-cd /tmp/argosenv
-./setup.sh          # builds the C++ plugin, creates .venv, generates show50.csv, smoke test
-```
-
-Requires `argos3` and `bzzc` already installed (see `../argos_buzz_installation.pdf`).
-
-### 8.3 Run Phase 3
-
-```bash
-PY=/tmp/argosenv/.venv/bin/python
-# one run, seed 1
-"$PY" /tmp/argosenv/tools/run.py /tmp/argosenv/buzz/phase3.bzz --name phase3_seed1 --seed 1
-# analyse it (completion / collisions / paths)
-"$PY" /tmp/argosenv/tools/analyze.py /tmp/argosenv/results/phase3_seed1 --segment-time 25
-# watch it (GIF + still)
-"$PY" /tmp/argosenv/tools/render.py /tmp/argosenv/results/phase3_seed1 --segment-time 25 --gif
-# or watch live in the ARGoS window (press Play; F1/F2/F3 switch cameras)
-"$PY" /tmp/argosenv/tools/run.py /tmp/argosenv/buzz/phase3.bzz --gui
-```
-
-### 8.4 Change the Phase 3 parameters
-
-Edit the two constants at the top of `buzz/phase3.bzz`:
-
-```
-PICK_RANGE  = 8.0     # m; candidate radius
-BETA        = 1.0     # 1/m; higher = greedier
-```
-
-### 8.5 Reproduce the sweeps
-
-Parameter sweep and density sweep driver scripts were used from the scratchpad; the exact grids are in Section 4. Each run is just repeated `run.py` calls with different `--name`, `--seed`, and (for density) `--formations argos_env/formations/show50_s06.csv` etc. Compare runs with:
-
-```bash
-"$PY" /tmp/argosenv/tools/analyze.py /tmp/argosenv/results/phase3_seed1 /tmp/argosenv/results/phase3_seed2 ... --segment-time 25 --csv out.csv
-```
-
-### 8.6 Where outputs land
+### Where outputs land
 
 Each run writes `argos_env/results/<name>/`: `summary.json` (collisions, min separation, path lengths), `metrics.csv` (per tick), `collisions.csv` (per contact), `trajectory.csv` (positions), `experiment.argos` + `config.json` (exact inputs), and `plots/` (from `analyze.py` / `render.py`). `results/` is not tracked by Git.
 
 ---
 
-## 9. Caveats and next steps
+## 9. Caveats
 
 - Navigation is straight-line with **no collision avoidance** in Phase 3 (by design — avoidance is Phase 1/ORCA). So the collision counts here are expected to be high and are the baseline ORCA must beat.
 - Completion is measured by slot coverage within 0.3 m, not by identity, so it does not matter which drone fills a slot.
-- Seeds: baseline 5, sweeps 3. Bump sweeps to 5 for the final report.
-- For the head-to-head story we still need **Phase 2 (greedy)** numbers on the same show and seeds, to show where probabilistic beats or loses to greedy.
-- Nothing is committed/pushed; pushing is left to the repo owner.
+- The baseline uses 5 seeds and the sweeps 3 seeds each.

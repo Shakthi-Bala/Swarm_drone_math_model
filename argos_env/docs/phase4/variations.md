@@ -1,6 +1,6 @@
 # Phase 4 Auction — Improvement Variations: Report
 
-Date: 2026-11-30. Branch: `phase4-auction`. Controller: `buzz/phases/phase4_auction_v2.bzz`.
+Date: 2026-11-30. Controller: `buzz/phases/phase4_auction_v2.bzz`.
 
 ## Goal
 
@@ -75,4 +75,4 @@ Beyond that, the real levers for coverage/distance are a longer window (`segment
 - Figures: `results/phase4_variations/figures/`
 - Offline optimum computed with `scipy.optimize.linear_sum_assignment` (installed into `.venv`).
 
-All of `results/` is gitignored (local only). Nothing committed or pushed.
+Run outputs under `results/` are not tracked by Git.

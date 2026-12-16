@@ -9,6 +9,8 @@
 <p align="center"><b>50 drones · no central controller · every LED is one drone flying to the slots it won in a decentralized auction (CBBA)</b><br>
 <sub>Simulated flight paths rendered in Blender Cycles: 8 formations, 17 camera shots, launch to landing. 12× real time; <a href="#blender-render">100- and 150-drone versions and how it's made</a>.</sub></p>
 
+**[Read the full report (PDF, 11 pages)](argos_env/report/report.pdf)**: the problem formulation, the math behind every phase, and all experiments.
+
 Fifty drones fly through a sequence of 3D formations in a 20 × 20 × 8 m room, with **no central controller**. Every drone runs the same Buzz script in the ARGoS simulator. It knows only its own position, the show file, and what nearby drones tell it over a 5 m radio. Five phases build up the show, one question at a time: how to fly safely, and how to decide who goes where.
 
 | Phase 1: ORCA, preassigned slots | Phase 5: CBBA, bundle auction |

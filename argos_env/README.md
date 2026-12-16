@@ -241,7 +241,8 @@ argos_env/
   formations/              show files and test scenarios (+ preview PNG)
   experiments/             phase1.sh (sweeps) and phase1_report.py (figures, tables)
   docs/                    write-ups, figures and videos for each phase (docs/phase1 ... phase5)
-  figures/                 figures of the written report (tools/report_figures.py)
+  report/                  written report (report.tex, report.pdf)
+  figures/                 its figures, drawn by tools/report_figures.py
   slurm/                   Blender render job for a GPU cluster
   tools/                   gen_formations.py, gen_scenario.py, run.py, analyze.py, render.py,
                            optimal.py (shortest possible distance, centralized),

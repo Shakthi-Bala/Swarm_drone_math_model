@@ -1,0 +1,546 @@
+% RBE 511 methodology submission -- Team 5
+% Compiles with pdflatex (Overleaf: set compiler to pdfLaTeX).
+% Figures are in ../figures (argos_env/figures), drawn by tools/report_figures.py.
+% Font: EB Garamond to match the template. If ebgaramond is unavailable,
+% comment out the \usepackage{ebgaramond} line to fall back to Computer Modern.
+\documentclass[10pt]{article}
+
+\usepackage[letterpaper,margin=0.85in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{ebgaramond}      % template-matching serif; comment out to fall back
+\usepackage{multicol}
+\usepackage{titlesec}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[font=small,labelfont=bf,skip=4pt]{caption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+
+\graphicspath{{../figures/}}
+\hypersetup{pdftitle={Swarm Choreography: Scalable Decentralized Assignment for Drone Light Shows}}
+
+\titlespacing*{\section}{0pt}{8pt plus 2pt minus 2pt}{3pt}
+\titlespacing*{\subsection}{0pt}{6pt plus 1pt minus 1pt}{2pt}
+\titlespacing*{\subsubsection}{0pt}{5pt plus 1pt minus 1pt}{2pt}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalfont\bfseries}{\thesubsection}{0.5em}{}
+\titleformat{\subsubsection}{\normalfont\bfseries}{\thesubsubsection}{0.5em}{}
+
+\setlength{\columnsep}{0.3in}
+\setcounter{dbltopnumber}{3}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\dblfloatpagefraction}{0.75}
+\renewcommand{\textfraction}{0.1}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+
+% notation
+\newcommand{\x}{\mathbf{x}}
+\newcommand{\vv}{\mathbf{v}}
+\newcommand{\s}{\mathbf{s}}
+\newcommand{\n}{\mathbf{n}}
+\newcommand{\uu}{\mathbf{u}}
+\newcommand{\p}{\mathbf{p}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\sat}{\operatorname{sat}}
+\newcommand{\ind}{\mathbf{1}}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator*{\argmax}{arg\,max}
+
+% in-column figure / table inside multicols (normal floats are not allowed there)
+\newenvironment{colfig}{\par\medskip\noindent\begin{minipage}{\linewidth}\centering}{\end{minipage}\par\medskip}
+
+\begin{document}
+
+% ---- Full-width title block ----
+\begin{center}
+  {\LARGE\bfseries Swarm Choreography: Scalable Decentralized Assignment for Drone Light Shows\par}
+  \vspace{6pt}
+  {\large Team 5\par}
+  \vspace{2pt}
+  {Jake Claybrook, Shakthibala Sivagami Balamurugan, and Harsh Deval Shah\par}
+\end{center}
+\vspace{2pt}
+
+\begin{center}
+  \begin{minipage}{0.495\textwidth}\centering
+    \includegraphics[width=\linewidth]{fig01a_render_n50.jpg}\\[1pt]
+    {\small (a) 50 drones holding the ring}
+  \end{minipage}\hfill
+  \begin{minipage}{0.495\textwidth}\centering
+    \includegraphics[width=\linewidth]{fig01b_render_n150.jpg}\\[1pt]
+    {\small (b) 150 drones taking off into the ring}
+  \end{minipage}
+  \captionof{figure}{The show flown with CBBA, rendered in Blender from the logged trajectories. The drones agree on a plan for the whole show on the launch pad, then fly it with no central controller. (a) Each light is one drone, colored by its slot. (b) A long exposure of the 150-drone run: each streak is a drone's path during take-off (45--62~s), and the lights mark where the drones are when the exposure ends.}
+  \label{fig:teaser}
+\end{center}
+\vspace{2pt}
+
+\begin{multicols}{2}
+\raggedcolumns
+
+\section*{Abstract}
+A drone show must move many robots through a sequence of formations quickly and without collisions. A central planner can compute the assignment and the paths offline, but it scales poorly with fleet size and depends on a single coordinator. We study the case where 50 or more robots organize the show themselves: each robot knows only its own position, a short-range radio link to nearby robots, and the shared show file. We compare five strategies of increasing coordination in an ARGoS and Buzz simulator: preassigned slots with reciprocal collision avoidance (ORCA), greedy nearest-slot selection, probabilistic selection, single-item auctions, and bundle auctions (CBBA). Each is measured by collisions, formation completion, and distance flown, against an offline optimal assignment. Valid formations alone do not guarantee a fast, collision-free show, and the cost of coordination trades off against the quality of the assignment: coordination fills slots and shortens paths, while safety comes from the navigation layer. CBBA, which plans the whole show on the launch pad, fills every formation and flies $1.06\times$ the optimal distance with 50 drones, and stays within $1.05\times$ at 100 and 150 drones once the radio messages are sized to the task table.
+
+\textbf{Keywords:} swarm robotics, drone shows, multi-robot task allocation, consensus-based bundle algorithm, reciprocal collision avoidance.
+
+
+\section{Introduction}
+\textbf{Context and problem.} A drone show moves a large team of aircraft through an ordered sequence of formations. Between two formations, every robot must reach a target position so that the next shape appears on time and no two robots collide on the way. We study how a fleet of 50 or more robots can organize this on its own, with each robot using only its own state, a short-range radio to nearby robots, and a shared show file. No robot has a global view, and there is no central planner.
+
+\textbf{Importance and difficulty.} A central planner that assigns every robot and deconflicts every path becomes a bottleneck and a single point of failure as the fleet grows, which is the reason to remove it. Organizing the show from local information is hard for three reasons. First, the assignment of robots to slots must emerge from local choices and limited message exchange rather than a global solver. Second, a robot sees only the neighbors within radio range, and messages arrive one control step late, so every decision rests on partial and slightly stale information. Third, as a formation packs its targets more tightly, the free space between them shrinks and the number of possible conflicts grows, so a rule that is safe when the robots are spread out can cause contention or collisions when they are close. A formation fixes where the robots must end up, not how the team should get there safely.
+
+\textbf{Contribution.} This is not a new algorithm. It is a focused and reproducible comparison of five assignment-and-navigation strategies for one well-defined drone-show problem. We formalize the formation-transition problem and its success conditions, implement the five strategies on a common 50-robot ARGoS and Buzz platform where every robot runs the same script from local information, and evaluate them on collisions, completion, and distance flown across a range of densities and communication limits, with an offline optimal assignment as the reference. The study shows where each strategy works, where it fails, and what coordination each one costs.
+
+\section{Related Work}
+Reactive collision avoidance among many agents is commonly handled with Optimal Reciprocal Collision Avoidance (ORCA)~\cite{orca}, in which each agent chooses a locally safe velocity from its neighbors' states; control-barrier-function certificates~\cite{cbf} offer an alternative with formal safety guarantees, and acceleration-aware variants~\cite{avo} adapt reciprocal avoidance to aerial vehicles. We use reciprocal avoidance for navigation and as the reference against which the assignment strategies are measured.
+
+Assigning robots to targets without a central solver draws on auction methods. The classic auction algorithm~\cite{auction} solves the assignment problem through distributed bidding, the Consensus-Based Bundle Algorithm (CBBA)~\cite{cbba} extends bidding to sequences of tasks over a communication network with conflict-free convergence, and consensus theory~\cite{consensus} provides the agreement mechanism these methods rely on. Coupling the assignment with the motion has also been studied directly: concurrent assignment and planning of trajectories~\cite{capt} solves who goes where together with how to get there, and conflict-based search~\cite{cbs} gives optimal multi-agent pathfinding.
+
+Formation flight with large quadrotor and nano-quadcopter teams has been demonstrated on real hardware~\cite{crazyswarm, swarmtraj}. We build the study on ARGoS~\cite{argos}, a multi-robot simulator, and Buzz~\cite{buzz}, a language for programming swarms through neighbor-to-neighbor communication, and obtain the reference assignment with the Hungarian method~\cite{kuhn, hungarian}. Rather than proposing a new method, we place these assignment families side by side under one simulator and one set of safety, time, and distance metrics so that their failure modes and coordination costs can be compared directly.
+
+\section{Methodology}
+
+\subsection{Problem Formulation}
+Let $\mathcal{I} = \{1, \dots, N\}$ be the robots, $N \ge 50$. The show is an ordered list of formations $F_0, F_1, \dots, F_K$, where $F_0$ is the launch pad and each $F_f = \{\s^f_1, \dots, \s^f_N\} \subset \R^3$ holds exactly $N$ slots. In the default show $K = 8$ (ring, sphere, heart, helix, box, wall, wave, land; Fig.~\ref{fig:show}). All robots share a clock and the show file, and formation $f$ is the target during the window
+\begin{equation}
+  W_f = \big[\, t_0 + (f-1)T,\; t_0 + fT \,\big), \qquad T = 25~\text{s},
+  \label{eq:window}
+\end{equation}
+with $t_0 = 0$, except in Phase~5 where $t_0 = 45$~s of planning on the pad.
+
+\textbf{Robots.} Robot $i$ knows its own position $\x_i \in \R^3$ exactly (noise-free odometry) and commands a world-frame velocity $\vv_i$ at a control period $\Delta t = 0.1$~s. The simulator integrates
+\begin{equation}
+\begin{gathered}
+  \x_i(t + \Delta t) = \x_i(t) + \Delta t\, \vv_i(t), \\
+  \lVert \vv_i(t) \rVert \le v_{\max}, \quad
+  \lVert \vv_i(t) - \vv_i(t - \Delta t) \rVert \le a_{\max} \Delta t,
+\end{gathered}
+\label{eq:dyn}
+\end{equation}
+with $v_{\max} = 1$~m/s and $a_{\max} = 2$~m/s$^2$. Each robot has radius $r = 0.35$~m.
+
+\textbf{Communication.} Robot $i$ hears the neighbors
+\begin{equation}
+  \mathcal{N}_i(t) = \{\, j \ne i : \lVert \x_i(t) - \x_j(t) \rVert \le R_c \,\}, \qquad R_c = 5~\text{m},
+  \label{eq:nbrs}
+\end{equation}
+and a message broadcast at step $t$ is read at step $t + \Delta t$. Each robot may send at most 2000 bytes per step; a larger message is dropped.
+
+\textbf{Assignment and navigation.} Each transition into $F_f$ needs an assignment $\sigma_f : \mathcal{I} \to \{1, \dots, N\}$ from robots to slot indices; ideally $\sigma_f$ is a bijection, so that every slot is filled once. Given its slot, a robot flies toward it with the preferred velocity
+\begin{equation}
+\begin{gathered}
+  \vv^{\mathrm{pref}}_i = \sat_{v_{\max}}\!\big( k_p (\s^f_{\sigma_f(i)} - \x_i) \big) + \boldsymbol{\eta}_i, \\
+  \sat_{v}(\mathbf{w}) = \mathbf{w}\, \min\!\big(1, v / \lVert \mathbf{w} \rVert\big),
+\end{gathered}
+\label{eq:pref}
+\end{equation}
+with $k_p = 1~\text{s}^{-1}$, so a robot flies at full speed until it is within 1~m of its slot and then slows down, and a small jitter $\boldsymbol{\eta}_i \sim \mathcal{U}[-0.01, 0.01]^3$~m/s that breaks exactly symmetric encounters. Without collision avoidance $\vv_i = \vv^{\mathrm{pref}}_i$.
+
+\textbf{Success.} Two robots are in collision when $\lVert \x_i - \x_j \rVert < d_c = 2r = 0.7$~m, and slot $\s^f_j$ is filled when some robot is within $\tau_c = 0.3$~m of it. A show is successful when it is safe, complete, and short at once:
+\begin{align}
+  &\lVert \x_i(t) - \x_j(t) \rVert \ge d_c \quad \forall\, i \ne j,\ \forall t, \label{eq:safe}\\
+  &\forall f,\ \forall j\ \ \exists\, i,\ t \in W_f : \ \lVert \x_i(t) - \s^f_j \rVert \le \tau_c, \label{eq:complete}\\
+  &\textstyle \sum_i L_i \ \text{close to the optimum } D^\ast \text{ of Eq.~\eqref{eq:opt}}, \label{eq:short}
+\end{align}
+where $L_i$ is the distance robot $i$ flies. These three requirements define the metrics of Section~\ref{sec:metrics}.
+
+\subsection{Approach}
+Every strategy is a single Buzz script that all robots run, with no shared memory and no central coordinator. Each one splits the problem in the same way: an \emph{assignment} rule chooses $\sigma_f(i)$, and a \emph{navigation} rule turns Eq.~\eqref{eq:pref} into a commanded velocity. The five phases form a progression: the first isolates navigation from assignment, the next two let robots choose their own slots with no coordination and then with randomization, and the last two add explicit bidding, first within a formation and then across the whole show. ORCA from Phase~1 can be switched on under every later phase, so that the comparison isolates the effect of the assignment rule.
+
+\subsubsection{Phase 1: Safe navigation with a fixed assignment}
+Every robot is given its slot in each formation ahead of time, $\sigma_f(i) = i$, so the only task is to fly there without collisions. Each robot runs ORCA~\cite{orca} in 3D on board, against the neighbors it hears (Fig.~\ref{fig:orca}).
+
+\textbf{Velocity obstacle.} For neighbor $j$ with relative position $\p = \x_j - \x_i$ and combined protected radius $R = 2r_o$, the relative velocities that lead to contact within the time horizon $\tau$ are
+\begin{equation}
+  VO^{\tau}_{i|j} = \big\{\, \vv : \exists\, t \in [0, \tau],\ \lVert t\vv - \p \rVert < R \,\big\},
+  \label{eq:vo}
+\end{equation}
+a cone toward the neighbor, truncated by a sphere of radius $R/\tau$ around $\p/\tau$.
+
+\textbf{Reciprocal half-space.} Let $\uu$ be the smallest change of the current relative velocity $\vv_i - \vv_j$ that takes it out of $VO^{\tau}_{i|j}$, and $\n = \uu / \lVert \uu \rVert$ the outward normal at that point. Each robot takes half of the correction, which defines the half-space of allowed velocities
+\begin{equation}
+  ORCA^{\tau}_{i|j} = \big\{\, \vv : \big(\vv - (\vv_i + \tfrac{1}{2}\uu)\big) \cdot \n \ge 0 \,\big\}.
+  \label{eq:orca}
+\end{equation}
+Walls and the ceiling enter as additional half-spaces. If the two robots already overlap, $\tau$ is replaced by $\Delta t$ so that they separate within one step.
+
+\textbf{New velocity.} The commanded velocity is the allowed one closest to the preferred velocity,
+\begin{equation}
+\begin{aligned}
+  \vv^{\mathrm{new}}_i = \argmin_{\vv}\ & \lVert \vv - \vv^{\mathrm{pref}}_i \rVert \\
+  \text{s.t.}\ & \vv \in \textstyle\bigcap_{j \in \mathcal{M}_i} ORCA^{\tau}_{i|j},\ \ \lVert \vv \rVert \le v_{\max},
+\end{aligned}
+\label{eq:lp}
+\end{equation}
+where $\mathcal{M}_i \subseteq \mathcal{N}_i$ are the 10 closest neighbors. Eq.~\eqref{eq:lp} is a small 3D linear program with a quadratic objective, solved incrementally as in RVO2-3D. In dense traffic the half-spaces may have no common point; the robot then takes the velocity that minimizes the largest violation, $\min_{\vv} \max_j \big[(\vv_i + \tfrac{1}{2}\uu_j - \vv)\cdot\n_j\big]_+$.
+
+\textbf{Consistent information.} The reciprocal split only works if both robots compute the same $\uu$. Each robot therefore broadcasts its position, the velocity it has just \emph{commanded}, and the time stamp $t_j$, and the receiver extrapolates the neighbor to the current step,
+\begin{equation}
+  \hat{\x}_j(t) = \x_j(t_j) + (t - t_j)\, \vv^{\mathrm{cmd}}_j .
+  \label{eq:extrap}
+\end{equation}
+Our first version used measured velocities from two steps back and had 29 collisions in the 50-robot crossing test below; with Eq.~\eqref{eq:extrap} it has none.
+
+\textbf{Parameters.} We use $\tau = 3$~s and a protected radius $r_o = 0.45$~m: the 0.35~m body plus 0.1~m, because ORCA assumes velocity changes instantly while Eq.~\eqref{eq:dyn} limits acceleration. A neighbor is first heard at distance $R_c$, and two robots flying head-on close at $2 v_{\max}$, so ORCA has the full horizon only if
+\begin{equation}
+  \tau \le \frac{R_c}{2 v_{\max}} = 2.5~\text{s}.
+  \label{eq:tau}
+\end{equation}
+Our $\tau = 3$~s slightly exceeds this bound; in the runs below it caused no collision.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig02_show.png}
+  \caption{The default show in the $20 \times 20 \times 8$~m room: the launch pad and the first seven formations (the eighth, \emph{land}, returns to the pad). Each panel is a snapshot near the end of the formation's 25~s window, flown with preassigned slots and straight-line navigation. Colors identify robots; grey dots are their shadows on the floor.}
+  \label{fig:show}
+\end{figure*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.86\textwidth]{fig03_orca_geometry.png}
+  \caption{ORCA for one pair of robots, drawn in 2D. (a) The velocity obstacle of Eq.~\eqref{eq:vo} is a cone toward the neighbor, cut off near the origin by the disc of radius $2r/\tau$ around $\p/\tau$. The current relative velocity lies inside it, and $\uu$ is the shortest way out. (b) Robot $i$ takes half of $\uu$: its allowed velocities are the half-space of Eq.~\eqref{eq:orca}. The new velocity is the allowed velocity closest to the preferred one (Eq.~\eqref{eq:lp}).}
+  \label{fig:orca}
+\end{figure*}
+
+\subsubsection{Phase 2: Greedy assignment}
+Robots are given no assignment. At the start of each window, each robot takes the nearest slot of the next formation, judged from its own position,
+\begin{equation}
+  \sigma_f(i) = \argmin_{j}\ d_{ij}, \qquad d_{ij} = \lVert \x_i - \s^f_j \rVert .
+  \label{eq:greedy}
+\end{equation}
+Because the choice uses no coordination, several robots can select the same slot and then contend for it. The rule also has no way to recover: two robots that reach the same slot are at the same position, so Eq.~\eqref{eq:greedy} gives them the same slot in every later formation. If robots reach their slots, the number of distinct slots in use can therefore only shrink from one formation to the next,
+\begin{equation}
+  \big|\sigma_{f+1}(\mathcal{I})\big| \le \big|\sigma_f(\mathcal{I})\big| .
+  \label{eq:collapse}
+\end{equation}
+
+\textbf{Greedy with claims.} As a minimal fix, each robot broadcasts its choice $(\sigma_f(i), d_{i\sigma_f(i)})$. Robot $i$ gives up slot $j$ when a neighbor $m \in \mathcal{N}_i$ claims it from closer,
+\begin{equation}
+  d_{mj} < d_{ij} - \epsilon \ \ \text{or}\ \ \big(\lvert d_{mj} - d_{ij} \rvert \le \epsilon \ \text{and}\ m < i\big),
+  \label{eq:claims}
+\end{equation}
+with $\epsilon = 0.05$~m, and takes the nearest slot that no such neighbor holds. Conflicts between robots that cannot hear each other are not resolved. This phase exposes the failure modes of uncoordinated selection (repeated switching, slots left empty, and the collisions that follow) and measures how severe they become as density increases.
+
+\subsubsection{Phase 3: Probabilistic assignment}
+Phase~3 keeps the uncoordinated setting but softens the greedy rule. Robot $i$ considers the slots within a pick range $\rho$, $\mathcal{J}_i = \{ j : d_{ij} \le \rho \}$, and samples one with a probability that falls off with distance,
+\begin{equation}
+  P_i(j) = \frac{e^{-\beta d_{ij}}}{\sum_{l \in \mathcal{J}_i} e^{-\beta d_{il}}}, \qquad j \in \mathcal{J}_i,
+  \label{eq:softmax}
+\end{equation}
+with $\beta = 1~\text{m}^{-1}$ and $\rho = 8$~m by default. Sampling uses one uniform draw against the cumulative weights, and the robot keeps the slot for the whole window, since re-sampling every step makes robots oscillate. For $\beta \to \infty$ the rule becomes greedy, and for $\beta = 0$ the choice is uniform within range.
+
+Because the choices are independent, the expected share of filled slots, assuming every robot reaches the slot it picked, is
+\begin{equation}
+  \mathbb{E}[C_f] = \frac{1}{N} \sum_{j=1}^{N} \Big( 1 - \prod_{i \in \mathcal{I}} \big(1 - P_i(j)\big) \Big).
+  \label{eq:expcov}
+\end{equation}
+This is well below 1 whenever several robots put weight on the same slots. For instance, if $m$ robots choose uniformly among the same $m$ slots, a fraction $(1 - 1/m)^m \approx e^{-1} \approx 37\%$ of them stays empty. Spreading the choices should reduce the head-on contention of the greedy rule at the cost of longer paths and lower completion, and the experiments quantify that trade-off.
+
+\textbf{Separation ablation.} To separate the effect of assignment from that of avoidance, we also add a crude repulsion (not ORCA) to Eq.~\eqref{eq:pref}:
+\begin{equation}
+  \vv_i = \sat_{v_{\max}}\!\Big( \vv^{\mathrm{pref}}_i + k_s \!\!\sum_{\substack{j \in \mathcal{N}_i\\ \delta_{ij} < r_s}}\!\! \Big(1 - \frac{\delta_{ij}}{r_s}\Big) \frac{\x_i - \x_j}{\delta_{ij}} \Big),
+  \label{eq:sep}
+\end{equation}
+where $\delta_{ij} = \lVert \x_i - \x_j \rVert$, $r_s = 1.5$~m and $k_s = 1.5$~m/s.
+
+\subsubsection{Phase 4: Single-item auction}
+In Phase~4 the robots coordinate explicitly with a distributed version of the Bertsekas auction~\cite{auction}, run once per formation. Robot $i$ values slot $j$ at $a_{ij} = R_0 - d_{ij}$, with $R_0 = 100$~m so that every value is positive. Every robot keeps a table of slot prices $p_j$ and owners, learned from the bids its neighbors broadcast; a price only goes up, and equal bids go to the lower robot id. A robot without a slot looks at the slots in range $\mathcal{J}_i$ and finds the best and second-best net values,
+\begin{equation}
+\begin{aligned}
+  j^\ast &= \argmax_{j \in \mathcal{J}_i} (a_{ij} - p_j), \\
+  w_1 &= a_{ij^\ast} - p_{j^\ast}, \qquad w_2 = \max_{j \in \mathcal{J}_i \setminus \{j^\ast\}} (a_{ij} - p_j),
+\end{aligned}
+\label{eq:bestslot}
+\end{equation}
+and bids for $j^\ast$, raising its price by the margin it can afford plus $\varepsilon$,
+\begin{equation}
+  p_{j^\ast} \leftarrow p_{j^\ast} + (w_1 - w_2) + \varepsilon .
+  \label{eq:bid}
+\end{equation}
+A robot that sees a higher bid on its slot loses it and bids again. If no slot is in range, the robot falls back to the nearest one.
+
+\textbf{Optimality.} When every bidder sees every price, the auction stops in a state where each robot holds a slot within $\varepsilon$ of its best net value ($\varepsilon$-complementary slackness). Summing over robots gives
+\begin{equation}
+  \sum_i a_{i\sigma(i)} \ \ge\ \max_{\pi} \sum_i a_{i\pi(i)} - N\varepsilon ,
+  \label{eq:nepsilon}
+\end{equation}
+and since $\sum_i a_{i\pi(i)} = N R_0 - \sum_i d_{i\pi(i)}$, the total distance is within $N\varepsilon$ of the best assignment, which is 2.5~m in total for $N = 50$ and $\varepsilon = 0.05$~m. With range-limited radio and pick range, Eq.~\eqref{eq:nepsilon} is a target rather than a guarantee.
+
+\textbf{Decide-then-fly with $\varepsilon$-scaling.} Bidding while flying makes the values in Eq.~\eqref{eq:bestslot} change every step, and assignments flip back and forth. In the final version each robot hovers for the first $T_d = 3$~s of every window and bids from its frozen position $\x_i(t_f)$, with $\varepsilon$ shrinking linearly from $10\varepsilon_0$ to $\varepsilon_0 = 0.05$~m,
+\begin{equation}
+  \varepsilon(t) = \varepsilon_0 \Big( 1 + 9 \Big(1 - \frac{t - t_f}{T_d}\Big) \Big), \qquad t \in [t_f, t_f + T_d),
+  \label{eq:epsscale}
+\end{equation}
+which settles quickly at first and precisely later. After $T_d$ the slot is fixed and the robot flies to it without re-bidding. The auction should remove most assignment conflicts and shorten the distance relative to the greedy and probabilistic rules, while introducing a communication load that grows with the number of slots in range.
+
+\subsubsection{Phase 5: Bundle auction (CBBA)}
+\label{sec:cbba}
+Phase~5 extends the auction from single slots to bundles with the Consensus-Based Bundle Algorithm~\cite{cbba}. Robots bid for one slot in every formation at once and agree over the radio while they sit on the launch pad, so the assignment minimizes the distance flown over the entire show rather than one formation at a time.
+
+\textbf{Tasks, bundles and scores.} The tasks are all pairs $g = (f, j)$, $f = 1, \dots, K$, so there are $N_t = KN = 400$ of them. The bundle of robot $i$ is an ordered list $b_i = (g_1, \dots, g_n)$ with $g_f$ in formation $f$, built in show order. With $\mathbf{y}_0$ the robot's pad position and $\mathbf{y}_f$ the slot of $g_f$, the marginal score of the next task and the score of a full bundle are
+\begin{align}
+  c_i(g) &= R - \lVert \s_g - \mathbf{y}_{n} \rVert, \quad g \in F_{n+1}, \label{eq:marg}\\
+  S_i(b_i) &= \sum_{f=1}^{K} \big( R - \lVert \mathbf{y}_f - \mathbf{y}_{f-1} \rVert \big) = KR - L(b_i), \label{eq:bundlescore}
+\end{align}
+with $R = 100$~m. Maximizing the score is therefore the same as minimizing the robot's whole-show path length $L(b_i)$. Bids are stored as integers in millimeters, so equal bids are compared exactly.
+
+\textbf{Bundle construction.} Each robot keeps, for every task, the highest bid $y_g$ it knows and the robot $z_g$ it believes holds it. It extends its bundle with the best task of the next formation that it can still win,
+\begin{equation}
+  g^\ast = \argmax_{g \in F_{n+1}} \ c_i(g)\, \ind\big[ (c_i(g), i) \succ (y_g, z_g) \big],
+  \label{eq:build}
+\end{equation}
+where $(y, z) \succ (y', z')$ means $y > y'$, or $y = y'$ and $z < z'$. It sets $y_{g^\ast} = c_i(g^\ast)$, $z_{g^\ast} = i$, and repeats until the bundle holds $K$ tasks or no task can be won.
+
+\textbf{Consensus.} Robots exchange $(\mathbf{y}, \mathbf{z})$ together with a vector of time stamps $s_{im}$, the last time robot $i$ received information that originated from robot $m$. When robot $i$ hears neighbor $k$, it applies CBBA's decision table to each task: \emph{update} $(y_g, z_g) \leftarrow (y_{kg}, z_{kg})$, \emph{reset} $(y_g, z_g) \leftarrow (0, \varnothing)$, or \emph{leave}. Table~\ref{tab:cbba} lists the main cases; the decision depends on the bids and on who has the newer information. Time stamps are then merged,
+\begin{equation}
+  s_{im} \leftarrow \max(s_{im}, s_{km}) \ \ (m \ne i, k), \qquad s_{ik} \leftarrow t .
+  \label{eq:ts}
+\end{equation}
+
+\begin{colfig}
+  \small
+  \captionof{table}{Main rules of the CBBA decision table~\cite{cbba} for one task, when robot $i$ receives from neighbor $k$. ``Newer'' compares time stamps.}
+  \label{tab:cbba}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    winner for $k$ & winner for $i$ & action of $i$ \\
+    \midrule
+    $k$ & $i$ & update if $(y_k, k) \succ (y_i, i)$ \\
+    $k$ & $k$ or nobody & update \\
+    $i$ & $k$ & reset \\
+    $m \notin \{i, k\}$ & $i$ & update if $m$ newer and wins \\
+    $m \notin \{i, k\}$ & $m$ & update if $m$ newer \\
+    nobody & $k$ & update \\
+    \bottomrule
+  \end{tabular}
+\end{colfig}
+
+\textbf{Release.} If robot $i$ has been outbid on the task at position $\bar n$ of its bundle, every later task was scored from a path that no longer exists, so it releases that task and every one after it:
+\begin{equation}
+\begin{gathered}
+  \bar n = \min \{\, n : z_{b_{i,n}} \ne i \,\}, \\
+  (y_{b_{i,n}}, z_{b_{i,n}}) \leftarrow (0, \varnothing) \quad \forall n > \bar n, \\
+  b_i \leftarrow (b_{i,1}, \dots, b_{i,\bar n - 1}),
+\end{gathered}
+\label{eq:release}
+\end{equation}
+then rebuilds with Eq.~\eqref{eq:build}.
+
+\textbf{Radio budget.} The full table, a bid and a winner for 400 tasks plus 50 time stamps, does not fit into one 2000-byte message. Each step a robot therefore broadcasts one chunk of $C = 25$ consecutive tasks together with that chunk's time stamps, and keeps time stamps per chunk so that a chunk is a consistent unit of information. A message carries $2C + N = 100$ entries, robot $i$ sends chunk $(t/\Delta t + i) \bmod N_c$, and a full copy of the table takes
+\begin{equation}
+  N_c = \lceil N_t / C \rceil = \lceil KN / C \rceil
+  \label{eq:chunks}
+\end{equation}
+steps, i.e.\ 16 steps or 1.6~s for the default show.
+
+\textbf{Convergence.} On a static connected network, and for scores with diminishing marginal gains, CBBA converges in at most $\max\{N_t, L_t N\}\, D$ rounds of message exchange, where $L_t$ is the bundle length and $D$ the network diameter~\cite{cbba}. On the pad $D = 4$ hops and $L_t = K = 8$, so the bound is $\max\{400, 400\} \cdot 4 = 1600$ rounds; with one round taking $N_c$ steps this is up to 160~s. Our score is path-dependent (Eq.~\eqref{eq:marg}), so diminishing marginal gains do not strictly hold, and the bound is a guide rather than a guarantee. In practice the plan settles far faster (Section~\ref{sec:p5}), and we allow $t_0 = 45$~s on the pad. After that, each robot flies its bundle with the navigation of Eq.~\eqref{eq:pref}. CBBA should give the shortest total distance of the five strategies, at the highest communication and convergence cost.
+
+\subsubsection{Reference assignment}
+\label{sec:opt}
+As a reference on assignment quality we allow any method, including full offline preplanning, and compute the shortest possible total distance. After every transition the robots occupy exactly the slots of the new formation, whoever went where, so the start of transition $f$ is the set $F_{f-1}$ regardless of identities. The transitions are therefore independent, and the minimum is a sum of independent assignment problems,
+\begin{equation}
+  D^\ast = \sum_{f=1}^{K} \ \min_{\pi_f} \sum_{j=1}^{N} \big\lVert \s^{f-1}_j - \s^{f}_{\pi_f(j)} \big\rVert ,
+  \label{eq:opt}
+\end{equation}
+where $\pi_f$ ranges over the bijections between $F_{f-1}$ and $F_f$. Each term is solved exactly by the Hungarian method~\cite{kuhn, hungarian} in $O(N^3)$. For the default show $D^\ast/N = 29.9$~m per robot, against 54.0~m for the preassignment $\sigma_f(i) = i$.
+
+Eq.~\eqref{eq:opt} has a consequence for Phase~5: a set of complete bundles is one particular sequence of bijections $\pi_1, \dots, \pi_K$, so its total length is at least $D^\ast$, with equality only if every transition is individually optimal. Bundling cannot beat the per-formation optimum; its benefit is to reach it from local information with one planning phase. $D^\ast$ also ignores collisions, since straight lines between matched slots can cross.
+
+In every phase a robot acts only on its own odometry, the neighbors it hears, and the show file, and each bid table must fit the per-step radio budget or it is dropped.
+
+\section{Experimental Evaluation}
+
+\subsection{Metrics}
+\label{sec:metrics}
+We evaluate each strategy on three axes that together define a good show. With $\delta_{ij}(t) = \lVert \x_i(t) - \x_j(t) \rVert$:
+
+\textbf{Safety.} The number of collisions counts each contact once, when a pair first comes closer than $d_c$,
+\begin{equation}
+  E = \sum_{i<j} \big|\{\, t : \delta_{ij}(t) < d_c \le \delta_{ij}(t - \Delta t) \,\}\big| ,
+  \label{eq:coll}
+\end{equation}
+and the closest approach is $\delta_{\min} = \min_t \min_{i<j} \delta_{ij}(t)$, compared against $d_c = 0.7$~m.
+
+\textbf{Completion.} The share of filled slots of formation $f$ at time $t$ is
+\begin{equation}
+  C_f(t) = \frac{1}{N} \sum_{j=1}^{N} \ind\Big[ \min_i \lVert \x_i(t) - \s^f_j \rVert \le \tau_c \Big].
+  \label{eq:cov}
+\end{equation}
+It does not matter which robot fills a slot. We report the \emph{best} coverage $C^{\mathrm{best}}_f = \max_{t \in W_f} C_f(t)$ and the coverage at the \emph{end} of the window, $C^{\mathrm{end}}_f$, each averaged over $f = 1, \dots, K$; completion is $1$ exactly when Eq.~\eqref{eq:complete} holds. The time to complete formation $f$ is the first $t \in W_f$ with $C_f(t) = 1$, measured from the start of the window.
+
+\textbf{Efficiency.} Robot $i$ flies $L_i = \sum_t \lVert \x_i(t + \Delta t) - \x_i(t) \rVert$. We report the mean $\bar L = \frac{1}{N}\sum_i L_i$ and its ratio to the optimum,
+\begin{equation}
+  \eta = \bar L \,\big/\, (D^\ast / N) .
+  \label{eq:ratio}
+\end{equation}
+$\eta$ is only meaningful when completion is high: robots that never spread out fly little.
+
+For the auction phases we also record the size of the bid messages against the radio budget and the sensitivity to radio range, since this is the price paid for coordination. A strategy is good only when it is safe, on time, and short at once.
+
+\subsection{Setup}
+The experiments run in ARGoS~3 with Buzz, with 50 robots in a $20 \times 20 \times 8$~m room flying the eight formations after the launch pad at 25~s per formation (230~s in total). Robots are limited to $1$~m/s and $2$~m/s$^2$, have a radius of $0.35$~m and a collision distance of $0.7$~m, and communicate over a $5$~m radio by default. A straight-line controller with no avoidance serves as the unsafe baseline, and we run it together with all five phases on the same show, repeating each over several random seeds so that the comparison is not tied to one layout. A density sweep shrinks and grows the shapes to find where reciprocal avoidance stalls and where the uncoordinated rules break down. To judge assignment quality we compare the distance of Phases~2 through~5 against the offline optimum, and to expose the cost of coordination we vary the radio range and the per-step bandwidth until the bid tables no longer fit. Because the runs are headless and inexpensive, the full set of strategies, densities, and seeds is small enough to run in full, and every run stores its exact inputs and seed so that the figures can be reproduced.
+
+\subsection{Simulation model}
+The simulator models motion kinematically (Eq.~\eqref{eq:dyn}): robots integrate their velocity commands and pass through one another, so collisions are recorded rather than physically resolved, and the radio is ideal within range apart from its bandwidth and one-step delay. Downwash and packet loss are not modeled. The Phase~5 runs reported below, including the scaled ones, use a Python stand-in for the environment that runs the same CBBA protocol over the pad's radio graph and re-implements the dynamics of Eq.~\eqref{eq:dyn}, the walls and the collision counting; it does not enforce the byte limit per message. These simplifications bound what the study can claim about real flight, and we keep them in view when reading the metrics below.
+
+\subsection{Results}
+Table~\ref{tab:results} summarizes all methods on the default show. The sections below give the multi-seed experiments behind each phase.
+
+\begin{table*}[t]
+  \centering
+  \small
+  \caption{All methods on the default show (50 robots, 8 formations, one run each, seed 1). Completion is the mean over formations of $C^{\mathrm{end}}_f$, except for the Phase~3 and Phase~4 rows, which report $C^{\mathrm{best}}_f$ (never lower than $C^{\mathrm{end}}_f$). The ratio $\eta$ (Eq.~\eqref{eq:ratio}) is omitted for greedy, which fills too few slots for its distance to mean anything. The text quotes multi-seed means, so some values differ slightly.}
+  \label{tab:results}
+  \begin{tabular}{@{}lrrrrr@{}}
+    \toprule
+    Method & Collisions $E$ & Closest $\delta_{\min}$ (m) & Distance $\bar L$ (m) & $\eta$ & Completion \\
+    \midrule
+    Preassigned slots, straight lines (no avoidance) & 370 & 0.00 & 54.0 & 1.80 & 100\% \\
+    Phase 1: ORCA, preassigned slots & 1 & 0.68 & 58.2 & 1.94 & 92\% \\
+    Phase 2: greedy & 398 & 0.00 & 19.2 & -- & 18\% \\
+    Phase 2: greedy + claims & 205 & 0.04 & 36.1 & 1.21 & 96\% \\
+    Phase 3: probabilistic & 574 & 0.00 & 44.0 & 1.47 & 36\% \\
+    Phase 3: probabilistic + claims & 196 & 0.05 & 52.6 & 1.76 & 48\% \\
+    Phase 3: probabilistic + ORCA & 0 & 0.81 & 53.5 & 1.79 & 31\% \\
+    Phase 3: probabilistic + claims + ORCA & 0 & 0.80 & 55.6 & 1.86 & 42\% \\
+    Phase 4: auction (base) & 388 & 0.02 & 49.8 & 1.67 & 54\% \\
+    Phase 4: auction + $\varepsilon$-scaling & 126 & 0.02 & 48.7 & 1.63 & 52\% \\
+    Phase 4: auction + switching & 1467 & 0.01 & 111.2 & 3.72 & 45\% \\
+    Phase 4: decide-then-fly + ORCA & 0 & 0.80 & 43.9 & 1.47 & 43\% \\
+    \textbf{Phase 5: CBBA} & \textbf{45} & \textbf{0.19} & \textbf{31.7} & \textbf{1.06} & \textbf{100\%} \\
+    Optimal assignment (centralized, straight lines) & -- & -- & 29.9 & 1.00 & 100\% \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig04_phase1.png}
+  \caption{Phase 1. (a) Crossing traffic: $N$ robots start on a sphere of radius 3.5~m and swap to the opposite point, so every path crosses the center. Points are the mean time until the last robot arrives over 3 seeds, bars the range; labels give the distance flown divided by the straight line. (b) Formation density: 50 robots fly to a ring whose neighboring slots are 0.60--1.13~m apart. Below $2r_o = 0.9$~m (shaded) the ring is never completed.}
+  \label{fig:p1}
+\end{figure*}
+
+\subsubsection{Phase 1}
+\textbf{Two robots head-on.} Without avoidance the two robots pass through each other. With ORCA each sidesteps half the distance; they never come closer than 0.90~m, the protected distance $2r_o$, and fly 10.2~m instead of 10.0~m, arriving within the 0.5~s logging interval of straight flight.
+
+\textbf{Crossing traffic.} Fig.~\ref{fig:p1}a shows the antipodal swap on a 3.5~m sphere. Straight-line flight takes 7.5~s at every size but every pair collides once at the center, $N(N-1)/2$ collisions: 1225 for 50 robots and 7750 for 125. ORCA has 0--4 collisions per size over 3 seeds, all grazes between 0.645 and 0.698~m, at most 5.5~cm inside $d_c$. They come from the acceleration limit, which ORCA does not model; raising $r_o$ to 0.5~m removes them at 100 robots but delays the last arrival from 27~s to 37~s. The price of avoidance grows with traffic: the last arrival rises from $1.6\times$ the straight-line time at 10 robots to $3.6\times$ at 100 and $5.9\times$ at 125, and paths grow from $1.15\times$ to $1.73\times$ the straight line. Beyond about 100 robots, where the start spacing approaches $2r_o$, the center jams, and the last arrival varies from 27.5~s to 70~s between seeds.
+
+\textbf{Formation density.} Fig.~\ref{fig:p1}b shows the hard limit of reciprocal avoidance. When neighboring slots are closer than $2r_o = 0.9$~m, two robots cannot both sit in their slots without violating Eq.~\eqref{eq:orca}, so they keep pushing each other aside: 33\% and 48\% of the robots are at their slot after 40~s for spacings of 0.60 and 0.75~m. From 0.9~m on, every robot arrives within 16--18.3~s.
+
+\textbf{Full show.} ORCA flies the default show with one graze (0.694~m, during landing), against 370 collisions without avoidance, for 8\% more distance (58.2~m against 54.0~m per robot). The ring and the heart put slots 0.75 and 0.78~m apart, below $2r_o$, so they reach only 44\% and 90\% at the end of their windows, exactly as the density sweep predicts; every other formation completes, at most 1~s later than straight-line flight. Two further tests show the limits of the shared-responsibility assumption: one robot of 50 that ignores ORCA causes 4 collisions instead of 1, and position noise of $\sigma = 0.1$~m causes 11 collisions and paths $2.3\times$ the straight line.
+
+\subsubsection{Phase 2}
+When every robot picks the nearest slot on its own, many robots choose the same slot and others are never chosen (Fig.~\ref{fig:p2}, top). The 50 robots selected only 30 distinct slots in the first formation and 4 by the last four, the collapse that Eq.~\eqref{eq:collapse} predicts. Mean completion was 19\%, the worst formation reached 8\%, and no formation was fully filled. Letting the robots broadcast claims and yield to a closer neighbor (Eq.~\eqref{eq:claims}) raised mean completion to 97.5\% (Fig.~\ref{fig:p2}, bottom), but the worst formation (heart) still reached only 88\%. Robots that claimed the same slot out of each other's radio range could still choose the same one, and some re-picked their slot up to 53 times in one window. The worst formation reached 76\% at a 2.5~m radio range and 100\% at 10~m or more, so greedy selection fails because competing robots lack each other's choices, and the radio range limits how far any fix can reach. Both variants fly without avoidance, hence 398 and 205 collisions (Table~\ref{tab:results}).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.92\textwidth]{fig05_phase2.png}
+  \caption{Phase 2, four of the eight formations near the end of their windows. Top: with the greedy rule of Eq.~\eqref{eq:greedy}, robots that pick the same slot stay together for the rest of the show, so fewer and fewer slots are filled. Bottom: with claims (Eq.~\eqref{eq:claims}), most conflicts are resolved locally and the shapes appear; the remaining gaps are conflicts between robots out of each other's radio range.}
+  \label{fig:p2}
+\end{figure*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig06_phase3.png}
+  \caption{Phase 3. (a) Share of slots filled per formation (mean of 5 seeds): at the best instant of the window and at its end. Robots drift off contested slots, so the end value is lower. (b) Mean coverage against collisions (log scale) for every Phase~3 configuration: the $\beta \times \rho$ grid (3 seeds each), the density sweep, and the separation ablation of Eq.~\eqref{eq:sep}. Settings move the collision count by two orders of magnitude, but coverage stays between 0.24 and 0.42.}
+  \label{fig:p3}
+\end{figure*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{fig07_phase4.png}
+  \caption{Phase 4, decide-then-fly auction. (a) Share of slots filled per formation (best in window, mean of 5 seeds), without avoidance and with ORCA. The spread shapes fill; heart, helix and box stay below 10\%. (b) Mean coverage against radio range for two per-step radio budgets (3 seeds each). The two curves coincide: the auction is limited by range, not by bandwidth.}
+  \label{fig:p4}
+\end{figure*}
+
+\subsubsection{Phase 3}
+Probabilistic assignment spreads the greedy choice but never completes a formation. On the default show (5 seeds) it filled only about one third of the slots on average (best-in-window coverage $0.358$), with $489$ drone collisions (range $428$--$553$), a minimum separation of about $0$~m, and a mean path of $44.1$~m per drone. Open shapes (ring, wall, land) fill partway while the dense shapes (heart, helix, box, wave) stay near zero (Fig.~\ref{fig:p3}a). ``Best in window'' exceeds ``held at end'' because committed drones drift off contested slots. The coverage is close to what Eq.~\eqref{eq:expcov} predicts for overlapping choices: the duplicates are a property of independent sampling, not of tuning.
+
+Density is the dominant driver of the collision failure. Packing the shapes from scale $1.0$ to $0.6$ roughly doubles collisions ($488 \rightarrow 1154$) while coverage barely moves ($0.358 \rightarrow 0.418$). A parameter sweep over $\beta \in \{0.3, 1.0, 3.0\}~\text{m}^{-1}$ and $\rho \in \{4, 8, 16\}$~m left coverage in a flat $0.32$--$0.36$ band: no setting rescues completion. A greedier rule ($\beta = 3$) only adds collisions, and a wider pick range only lengthens paths; the best trade-off in the grid is $\beta = 1.0$, $\rho = 4$~m.
+
+An ablation isolates assignment from avoidance (Fig.~\ref{fig:p3}b): adding the crude separation term of Eq.~\eqref{eq:sep} cuts collisions by $95$--$98\%$ ($488 \rightarrow 9$ on the default show, $1154 \rightarrow 43$ dense) but lowers coverage ($0.358 \rightarrow 0.247$), and with ORCA underneath collisions drop to zero while completion stays at 31--42\% (Table~\ref{tab:results}). Avoidance is cheap and any navigation layer removes the collisions; what naive avoidance cannot fix, and in fact worsens, is coverage. The real lever is assignment quality: probabilistic choice, being uncoordinated, caps coverage near one third, whereas the coordinated rules (claims in Phase~2 and the auctions in Phases~4 and~5) fill most of the slots. This contrast motivates the coordinated phases.
+
+\subsubsection{Phase 4}
+The single-item auction, in its final decide-then-fly form, gives the shortest distance of the per-formation decentralized methods. Across 5 seeds the assignment it produces flies $41.6$~m per drone, $1.39\times$ the offline optimum ($29.9$~m), beating the base auction ($49.5$), claims ($53.1$), probabilistic ($44.5$), and the preassigned reference ($54.0$). These distances are measured with ORCA off, so the assignment rules are compared on equal footing; the safe, deployed controller adds ORCA underneath and flies $43.6$~m per drone ($1.46\times$ optimum) with zero collisions.
+
+With ORCA underneath, the controller is safe: $0$ drone collisions at every density and a minimum separation of $0.80$~m, at the cost of a small coverage drop ($0.481 \rightarrow 0.434$). Completion is the one unmet target. Coverage settles near $0.48$ and is bounded by show-shape difficulty, not by the auction: the spread shapes fill (ring $0.96$, sphere $0.86$, land $1.00$) while the dense middle shapes barely fill (heart, helix, box, wave $\approx 0.1$), dragging the mean down (Fig.~\ref{fig:p4}a). We ruled out geometry (every slot gap $\ge 0.75$~m), radio range, bandwidth, and thrashing; the ceiling is cumulative fleet drift against a fixed $25$~s window.
+
+The coordination cost is range-bound, not bandwidth-bound (Fig.~\ref{fig:p4}b). Widening the radio from $3$ to $10$~m raised coverage ($0.423 \rightarrow 0.508$), while quadrupling the per-step radio budget ($500 \rightarrow 2000$~bytes) changed nothing, because the bid tables are small and always fit. Under a $2$~m radio coverage degrades gracefully ($0.48 \rightarrow 0.38$). A variation study over four toggles (freeze, switch, $\varepsilon$-scale, warm start) found that only $\varepsilon$-scaling helped, cutting collisions by $55\%$ ($306 \rightarrow 139$) at equal coverage and distance; freeze, warm, and especially switch, which lets an assigned robot move to a better slot and triggers oscillation ($112.9$~m per drone), each made it worse. Freezing positions while still re-bidding in flight failed for the same reason as switching: the auction assumes static bidders, which motivated the decide-then-fly design.
+
+
+\subsubsection{Phase 5: 50 Robots}
+\label{sec:p5}
+CBBA converged to a valid plan, with every slot owned by exactly one robot, after $26.3$~s of planning on the launch pad, well inside the 45~s window and far below the worst-case bound of Section~\ref{sec:cbba}. All eight formations were filled within their windows. The robots flew $31.7$~m per drone, $1.06\times$ the offline optimum ($29.9$~m) and $41\%$ below the preassigned reference ($54.0$~m): the shortest of any method that completes the show.
+
+Fig.~\ref{fig:p5} breaks the plan down by transition. CBBA matches the optimum on ring $\rightarrow$ sphere and stays within 5\% on five of the eight transitions; the largest gap is helix $\rightarrow$ box ($1.19\times$), the shortest transition, where a few robots that won their box slots late take longer routes. As Eq.~\eqref{eq:opt} shows, the best whole-show assignment is just the sum of independent best matchings between consecutive formations, so bundling cannot beat the per-formation optimum; its benefit is reaching near-optimal distance with one decentralized planning phase instead of one auction per formation.
+
+The planning period must exceed the settling time: at $15$~s two robots still claimed the same slot and coverage fell to $0.66$, even though the distance looked shorter ($30.1$~m per drone) because stacked robots flew less. Navigation in Phase~5 is still straight-line, so the show has 45 collisions with a closest approach of 0.19~m; these are crossings between straight paths, and ORCA can be placed under the same plan as in Phase~4.
+
+\begin{colfig}
+  \includegraphics[width=\linewidth]{fig08_phase5_transitions.png}
+  \captionof{figure}{Phase 5, distance per transition (mean per robot) for the preassigned order, the CBBA plan and the optimal matching of Eq.~\eqref{eq:opt}. Totals in the legend.}
+  \label{fig:p5}
+\end{colfig}
+
+\subsubsection{Phase 5: Scaling Up}
+To test how CBBA scales we ran the same controller with 100 and 150 robots. The shows were generated with every shape scaled by $\lambda = 2$ and $3$ and the rooms enlarged to $44 \times 44 \times 20$~m and $78 \times 78 \times 38$~m. The limits $v_{\max}$ and $a_{\max}$ were scaled by the same $\lambda$. Eq.~\eqref{eq:dyn} is invariant under $\x \to \lambda\x$, $\vv \to \lambda\vv$, $a_{\max} \to \lambda a_{\max}$, so a transition that fits in 25~s at scale 1 still fits at scale $\lambda$, and the ratio $\eta$ is unchanged by the scaling itself. The radio range stays at 5~m.
+
+The table grows with the fleet: $N_t = KN$ is 800 tasks for 100 robots and 1200 for 150. With the 25-task chunk used at 50 robots, Eq.~\eqref{eq:chunks} gives $N_c = 32$ steps per table copy at 100 robots, and the plan needed 117.9~s to settle, so the pad time had to grow to 120~s (our ARGoS run settled after about 104~s, with a plan $1.075\times$ the optimum). Larger chunks fix this: with $C = 100$ the 100-robot plan settled in 30.2~s, and with $C = 300$ the 150-robot plan settled in 21.0~s (Table~\ref{tab:scale}). With the 45~s pad time and $C = 75$, $100$ or $200$, the 150-robot run did not settle in time: some slots stayed claimed by two robots and the worst formation reached 70\%, 97\% and 99\%. A wider 7~m radio, which shrinks the network diameter $D$, also helps: 47.8~s at 100 robots with $C = 50$ and 33.2~s at 150 robots with $C = 150$. Settling time is set by how fast the table spreads ($N_c \cdot D$), not by the number of robots itself.
+
+\begin{colfig}
+  \small
+  \captionof{table}{CBBA at three fleet sizes (Python stand-in, one run each, 45~s on the pad, 5~m radio). $C$: tasks per message; $t_s$: time of the last bundle change.}
+  \label{tab:scale}
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{@{}rrrrrrr@{}}
+    \toprule
+    $N$ & $C$ & $t_s$ (s) & $\bar L$ (m) & $D^\ast\!/N$ (m) & $\eta$ & completion \\
+    \midrule
+    50 & 25 & 26.3 & 31.7 & 29.9 & 1.06 & 100\% \\
+    100 & 100 & 30.2 & 82.4 & 78.4 & 1.05 & 100\% \\
+    150 & 300 & 21.0 & 141.6 & 135.9 & 1.04 & 100\% \\
+    \bottomrule
+  \end{tabular}
+\end{colfig}
+
+At every size the plan was valid, every formation was filled, and the distance stayed within 6\% of the optimum. Assignment quality does not degrade with fleet size; the cost of scaling is the message size, which grows as $2C + N$ entries per step, and the planning time. Collisions grow with the fleet (45, 95 and 190, closest approach 0.19, 0.02 and 0.08~m) because navigation is still straight-line; these counts are losses of separation that ORCA would remove. Fig.~\ref{fig:teaser}b shows the 150-robot run.
+
+
+\section{Conclusions}
+Across the five phases two levers separate cleanly: safety comes from the navigation layer, and assignment quality from coordination. Any phase with ORCA underneath holds collisions near zero however slots are chosen, while coverage and distance improve only as coordination rises from uncoordinated probabilistic choice, which caps coverage near one third, through claims and the single-item auction, to CBBA, which plans the whole show at once and reaches $1.06\times$ the offline optimum with every formation filled. ORCA has its own hard limit: it cannot complete a formation whose slots are closer than twice its protected radius. The price of coordination is communication and convergence time, and that, not assignment quality, is what bounds the fleet size CBBA can plan for: at 100 and 150 robots the plan stays within $1.05\times$ the optimum once the radio messages grow with the task table.
+
+\subsection{Future Work}
+\textbf{Avoidance under CBBA.} Phase~5 still flies straight lines. Running ORCA under the CBBA plan should remove its 45 losses of separation as it did in Phase~4, but the ring and heart of the default show would then be limited by the slot-spacing bound of Phase~1. Formations should be designed with slots at least $2r_o$ apart, or a robot could shrink its protected radius once it is close to its own slot. Acceleration-aware avoidance~\cite{avo} would remove the grazes that the 0.1~m margin does not cover.
+
+\textbf{Robust consensus.} Our time stamps are kept per chunk rather than per task. When planning stops early, a stale tie can leave a slot claimed by two robots, as in the 15~s run; per-task time stamps, or a final check of conflicts before take-off, would close this gap. CBBA also supports adding and removing tasks, which would let the fleet re-plan in flight when a robot fails or its battery runs low.
+
+\textbf{Realism.} The scaled runs do not enforce the byte limit per message, and none of the runs model packet loss, positioning noise beyond the Phase~1 tests, or downwash between stacked robots. Running the same scripts on a small Crazyflie swarm~\cite{crazyswarm} would show which of these effects matter.
+
+% ---- References ----
+\begingroup
+\setlength{\parskip}{2pt}
+\small
+\begin{thebibliography}{99}
+\bibitem{orca} J.~van den Berg, S.~J.~Guy, M.~Lin, and D.~Manocha, ``Reciprocal n-body collision avoidance,'' in \emph{Robotics Research}, STAR, vol.~70, 2011, pp. 3--19. \url{https://gamma.cs.unc.edu/ORCA/}
+\bibitem{cbf} L.~Wang, A.~D.~Ames, and M.~Egerstedt, ``Safety barrier certificates for collision-free multirobot systems,'' \emph{IEEE Trans. Robotics}, vol.~33, no.~3, pp. 661--674, 2017. \url{https://doi.org/10.1109/TRO.2017.2659727}
+\bibitem{avo} J.~Alonso-Mora, T.~Naegeli, R.~Siegwart, and P.~Beardsley, ``Collision avoidance for aerial vehicles in multi-agent scenarios,'' \emph{Autonomous Robots}, vol.~39, no.~1, pp. 101--121, 2015. \url{https://doi.org/10.1007/s10514-015-9429-0}
+\bibitem{auction} D.~P.~Bertsekas, ``The auction algorithm: A distributed relaxation method for the assignment problem,'' \emph{Annals of Operations Research}, vol.~14, pp. 105--123, 1988. \url{https://doi.org/10.1007/BF02186476}
+\bibitem{cbba} H.-L.~Choi, L.~Brunet, and J.~P.~How, ``Consensus-based decentralized auctions for robust task allocation,'' \emph{IEEE Trans. Robotics}, vol.~25, no.~4, pp. 912--926, 2009. \url{https://doi.org/10.1109/TRO.2009.2022423}
+\bibitem{consensus} R.~Olfati-Saber, J.~A.~Fax, and R.~M.~Murray, ``Consensus and cooperation in networked multi-agent systems,'' \emph{Proc. IEEE}, vol.~95, no.~1, pp. 215--233, 2007. \url{https://doi.org/10.1109/JPROC.2006.887293}
+\bibitem{capt} M.~Turpin, N.~Michael, and V.~Kumar, ``CAPT: Concurrent assignment and planning of trajectories for multiple robots,'' \emph{Int. J. Robotics Research}, vol.~33, no.~1, pp. 98--112, 2014. \url{https://doi.org/10.1177/0278364913515307}
+\bibitem{cbs} G.~Sharon, R.~Stern, A.~Felner, and N.~R.~Sturtevant, ``Conflict-based search for optimal multi-agent pathfinding,'' \emph{Artificial Intelligence}, vol.~219, pp. 40--66, 2015. \url{https://doi.org/10.1016/j.artint.2014.11.006}
+\bibitem{crazyswarm} J.~A.~Preiss, W.~H\"onig, G.~S.~Sukhatme, and N.~Ayanian, ``Crazyswarm: A large nano-quadcopter swarm,'' in \emph{IEEE Int. Conf. Robotics and Automation (ICRA)}, 2017, pp. 3299--3304. \url{https://doi.org/10.1109/ICRA.2017.7989376}
+\bibitem{swarmtraj} W.~H\"onig, J.~A.~Preiss, T.~K.~S.~Kumar, G.~S.~Sukhatme, and N.~Ayanian, ``Trajectory planning for quadrotor swarms,'' \emph{IEEE Trans. Robotics}, vol.~34, no.~4, pp. 856--869, 2018. \url{https://doi.org/10.1109/TRO.2018.2853613}
+\bibitem{argos} C.~Pinciroli et al., ``ARGoS: A modular, parallel, multi-engine simulator for multi-robot systems,'' \emph{Swarm Intelligence}, vol.~6, no.~4, pp. 271--295, 2012. \url{https://doi.org/10.1007/s11721-012-0072-5}
+\bibitem{buzz} C.~Pinciroli and G.~Beltrame, ``Buzz: A programming language for robot swarms,'' \emph{IEEE Software}, vol.~33, no.~4, pp. 97--100, 2016. \url{https://doi.org/10.1109/MS.2016.95}
+\bibitem{kuhn} H.~W.~Kuhn, ``The Hungarian method for the assignment problem,'' \emph{Naval Research Logistics Quarterly}, vol.~2, no.~1--2, pp. 83--97, 1955. \url{https://doi.org/10.1002/nav.3800020109}
+\bibitem{hungarian} SciPy developers, ``scipy.optimize.linear\_sum\_assignment,'' official API documentation, accessed Nov.~5, 2026. \url{https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.linear_sum_assignment.html}
+\end{thebibliography}
+\endgroup
+
+\end{multicols}
+\end{document}
